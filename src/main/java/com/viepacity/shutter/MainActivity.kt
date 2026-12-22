@@ -23,7 +23,7 @@ class MainActivity : Activity() {
         }
         col.addView(TextView(this).apply { text = "Shutter"; textSize = 34f; setTextColor(0xFF2B2A28.toInt()); paint.isFakeBoldText = true })
         col.addView(TextView(this).apply {
-            text = "One button that floats over everything. Tap it for a screenshot; it steps out of the picture. Drag it anywhere. Hold it to tuck it away."
+            text = "One button that floats over everything. Tap it for a screenshot; it steps out of the picture. Drag it anywhere. Hold it and it folds into a slim tab at the edge; tap the tab to bring it back."
             textSize = 19f; setTextColor(0xFF5E5850.toInt()); setPadding(0, (12 * d).toInt(), 0, (28 * d).toInt()); setLineSpacing(0f, 1.25f)
         })
         status = TextView(this).apply { textSize = 18f; setTextColor(0xFF2B2A28.toInt()); setPadding(0, 0, 0, (16 * d).toInt()) }

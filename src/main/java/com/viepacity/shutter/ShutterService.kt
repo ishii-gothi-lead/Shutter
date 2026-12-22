@@ -73,12 +73,15 @@ class ShutterService : AccessibilityService() {
         l.x = if (right) kbRect.right - w - dp(16f) else kbRect.left + dp(if (tablet) 12f else 6f)
         l.y = kbRect.top - size - dp(14f)
         val v = keys ?: KeyBar(this, right, { performGlobalAction(GLOBAL_ACTION_BACK) }, { quoteChosen() }).also { keys = it }
-        v.quote = chosen; v.right = right; v.invalidate()
-        if (v.parent == null) runCatching { wm.addView(v, l) } else runCatching { wm.updateViewLayout(v, l) }
+        val sig = "${l.x},${l.y},$w,$size,$chosen,$right"
+        if (v.quote != chosen || v.right != right) { v.quote = chosen; v.right = right; v.invalidate() }
+        if (v.parent == null) runCatching { wm.addView(v, l) }.onSuccess { placed = sig }
+        else if (sig != placed) runCatching { wm.updateViewLayout(v, l) }.onSuccess { placed = sig }
         keysLp = l
     }
     fun refreshKeys() { dropKeys(); keys = null; keysLp = null; placeKeys() }
-    private fun dropKeys() { keys?.let { if (it.parent != null) runCatching { wm.removeView(it) } } }
+    private var placed = ""
+    private fun dropKeys() { placed = ""; keys?.let { if (it.parent != null) runCatching { wm.removeView(it) } } }
 
     /** the chosen words, wrapped in quote marks (or the marks taken off when they're already there) */
     private fun quoteChosen() {
@@ -122,7 +125,7 @@ class ShutterService : AccessibilityService() {
     private fun wire(v: View, l: WindowManager.LayoutParams) {
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         var sx = 0f; var sy = 0f; var ox = 0; var oy = 0; var moved = false; var held = false
-        val hold = Runnable { held = true; v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); tuckAway() }
+        val hold = Runnable { if (tucked) return@Runnable; held = true; v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); tuck(v, l) }
         v.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = l.x; oy = l.y; moved = false; held = false; v.isPressed = true
@@ -130,12 +133,12 @@ class ShutterService : AccessibilityService() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - sx; val dy = e.rawY - sy
                     if (!moved && (abs(dx) > slop || abs(dy) > slop)) { moved = true; main.removeCallbacks(hold) }
-                    if (moved) { l.x = ox + dx.toInt(); l.y = oy + dy.toInt(); runCatching { wm.updateViewLayout(v, l) } }
+                    if (moved) { if (!tucked) l.x = ox + dx.toInt(); l.y = oy + dy.toInt(); runCatching { wm.updateViewLayout(v, l) } }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(hold); v.isPressed = false
                     if (moved) getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putInt("x", l.x).putInt("y", l.y).apply()
-                    else if (!held && e.actionMasked == MotionEvent.ACTION_UP) shoot(v)
+                    else if (!held && e.actionMasked == MotionEvent.ACTION_UP) { if (tucked) untuck(v, l) else shoot(v) }
                 }
             }
             true
@@ -149,6 +152,20 @@ class ShutterService : AccessibilityService() {
         main.postDelayed({ v.alpha = 1f }, 1300)
     }
 
+    /* Hold (owner, 2026-12-22: "it disappears, without an indication of where it went"): the button folds into a slim
+       tab at the nearest edge, always in sight; tap the tab and the button comes back where it was. */
+    private var tucked = false; private var keptX = 0
+    private fun tuck(v: View, l: WindowManager.LayoutParams) {
+        tucked = true; keptX = l.x; (v as? ShutterButton)?.tucked = true
+        val w = resources.displayMetrics.widthPixels
+        l.width = dp(16f); l.height = dp(56f); l.x = if (keptX + dp(30f) < w / 2) 0 else w - l.width
+        runCatching { wm.updateViewLayout(v, l) }; v.invalidate()
+    }
+    private fun untuck(v: View, l: WindowManager.LayoutParams) {
+        tucked = false; (v as? ShutterButton)?.tucked = false
+        l.width = dp(60f); l.height = dp(60f); l.x = keptX
+        runCatching { wm.updateViewLayout(v, l) }; v.invalidate()
+    }
     private fun tuckAway() {
         getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putBoolean("hidden", true).apply()
         hide()
@@ -167,7 +184,11 @@ class ShutterButton(c: Context) : View(c) {
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x33000000; strokeWidth = 1f * d }
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF2B2A28.toInt(); strokeWidth = 1.8f * d; strokeCap = Paint.Cap.ROUND }
     init { setLayerType(LAYER_TYPE_SOFTWARE, null); contentDescription = "Take a screenshot" }
+    var tucked = false
     override fun onDraw(cv: Canvas) {
+        if (tucked) { val r = android.graphics.RectF(2f * d, 2f * d, width - 2f * d, height - 2f * d)
+            cv.drawRoundRect(r, 7f * d, 7f * d, pad); cv.drawRoundRect(r, 7f * d, 7f * d, ring)
+            cv.drawLine(width / 2f, height * 0.3f, width / 2f, height * 0.7f, ink); return }
         val cx = width / 2f; val cy = height / 2f; val r = width / 2f - 5f * d
         pad.color = if (isPressed) 0xFFEDE7DE.toInt() else 0xFFFAF8F5.toInt()
         cv.drawCircle(cx, cy, r, pad); cv.drawCircle(cx, cy, r, ring)
