@@ -132,13 +132,16 @@ class ShutterService : AccessibilityService() {
                     main.postDelayed(hold, 700) }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - sx; val dy = e.rawY - sy
-                    if (!moved && (abs(dx) > slop || abs(dy) > slop)) { moved = true; main.removeCallbacks(hold) }
+                    val sl = if (tucked) slop * 3 else slop   // a tap on the slim tab may wander a little
+                    if (!moved && (abs(dx) > sl || abs(dy) > sl)) { moved = true; main.removeCallbacks(hold) }
                     if (moved) { if (!tucked) l.x = ox + dx.toInt(); l.y = oy + dy.toInt(); runCatching { wm.updateViewLayout(v, l) } }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(hold); v.isPressed = false
-                    if (moved) getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putInt("x", l.x).putInt("y", l.y).apply()
-                    else if (!held && e.actionMasked == MotionEvent.ACTION_UP) { if (tucked) untuck(v, l) else shoot(v) }
+                    // the tab comes back on a tap, or when pulled away from its edge
+                    if (tucked && e.actionMasked == MotionEvent.ACTION_UP && (!moved || abs(e.rawX - sx) > dp(20f))) untuck(v, l)
+                    else if (moved) getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putInt("x", l.x).putInt("y", l.y).apply()
+                    else if (!held && e.actionMasked == MotionEvent.ACTION_UP) shoot(v)
                 }
             }
             true
@@ -158,12 +161,13 @@ class ShutterService : AccessibilityService() {
     private fun tuck(v: View, l: WindowManager.LayoutParams) {
         tucked = true; keptX = l.x; (v as? ShutterButton)?.tucked = true
         val w = resources.displayMetrics.widthPixels
-        l.width = dp(16f); l.height = dp(56f); l.x = if (keptX + dp(30f) < w / 2) 0 else w - l.width
+        l.width = dp(26f); l.height = dp(64f); l.x = if (keptX + dp(30f) < w / 2) 0 else w - l.width
         runCatching { wm.updateViewLayout(v, l) }; v.invalidate()
     }
     private fun untuck(v: View, l: WindowManager.LayoutParams) {
         tucked = false; (v as? ShutterButton)?.tucked = false
-        l.width = dp(60f); l.height = dp(60f); l.x = keptX
+        val w = resources.displayMetrics.widthPixels
+        l.width = dp(60f); l.height = dp(60f); l.x = keptX.coerceIn(dp(8f), w - dp(68f))
         runCatching { wm.updateViewLayout(v, l) }; v.invalidate()
     }
     private fun tuckAway() {
