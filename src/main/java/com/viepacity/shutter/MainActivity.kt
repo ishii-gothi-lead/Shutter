@@ -30,6 +30,20 @@ class MainActivity : Activity() {
         col.addView(status)
         go = Button(this).apply { textSize = 19f; isAllCaps = false }
         col.addView(go)
+        // keys above the keyboard (owner, 2026-12-22): on or off, which side, which size
+        val p = getSharedPreferences("shutter", MODE_PRIVATE)
+        col.addView(TextView(this).apply { text = "Keys above the keyboard"; textSize = 21f; setTextColor(0xFF2B2A28.toInt()); paint.isFakeBoldText = true
+            setPadding(0, (34 * d).toInt(), 0, (8 * d).toInt()) })
+        fun row(items: List<Pair<String, () -> Boolean>>, pick: (Int) -> Unit) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val bs = items.map { (t, _) -> Button(this).apply { text = t; textSize = 18f; isAllCaps = false } }
+            fun paint() = bs.forEachIndexed { i, b -> b.alpha = if (items[i].second()) 1f else 0.55f; b.text = (if (items[i].second()) "\u2713 " else "") + items[i].first }
+            bs.forEachIndexed { i, b -> b.setOnClickListener { pick(i); paint(); ShutterService.instance?.refreshKeys() }; r.addView(b) }
+            paint(); col.addView(r)
+        }
+        row(listOf("On" to { p.getBoolean("keys", true) }, "Off" to { !p.getBoolean("keys", true) })) { p.edit().putBoolean("keys", it == 0).apply() }
+        row(listOf("Right" to { p.getString("keySide", "right") != "left" }, "Left" to { p.getString("keySide", "right") == "left" })) { p.edit().putString("keySide", if (it == 0) "right" else "left").apply() }
+        row(listOf(40, 48, 56).map { n -> "Size $n" to { p.getInt("keySize", 48) == n } }) { p.edit().putInt("keySize", listOf(40, 48, 56)[it]).apply() }
         setContentView(col)
     }
 

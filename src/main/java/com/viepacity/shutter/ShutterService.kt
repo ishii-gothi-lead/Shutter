@@ -36,8 +36,64 @@ class ShutterService : AccessibilityService() {
         if (!hidden(this)) show()
     }
 
-    override fun onDestroy() { hide(); instance = null; super.onDestroy() }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onDestroy() { hide(); dropKeys(); instance = null; super.onDestroy() }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val e = event ?: return
+        when (e.eventType) {
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> { chosen = e.toIndex > e.fromIndex && e.fromIndex >= 0; placeKeys() }
+            AccessibilityEvent.TYPE_VIEW_FOCUSED -> { chosen = false; placeKeys() }
+            else -> placeKeys()
+        }
+    }
+
+    /* Keys above the keyboard (owner, 2026-12-22, "RimNote · R196 keyboard key": "the quote key and drop key on the
+       right side are perfect"): while any keyboard is up, a key just above it puts it away; while words are chosen, a
+       quote key beside it wraps them in quote marks. Right or left is the user's choice. */
+    private var keys: KeyBar? = null
+    private var keysLp: WindowManager.LayoutParams? = null
+    private var chosen = false
+    private val kbRect = android.graphics.Rect()
+    private fun placeKeys() {
+        val p = getSharedPreferences("shutter", Context.MODE_PRIVATE)
+        if (!p.getBoolean("keys", true)) { dropKeys(); return }
+        val ime = runCatching { windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrNull()
+        if (ime == null) { dropKeys(); return }
+        ime.getBoundsInScreen(kbRect)
+        if (kbRect.height() < dp(80f)) { dropKeys(); return }
+        val size = dp(p.getInt("keySize", 48).toFloat()); val gap = dp(10f)
+        val n = if (chosen) 2 else 1
+        val w = size * n + gap * (n - 1)
+        val right = p.getString("keySide", "right") != "left"
+        val l = keysLp ?: WindowManager.LayoutParams(w, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.START; title = "Shutter keys" }
+        l.width = w; l.height = size
+        l.x = if (right) kbRect.right - w - dp(16f) else kbRect.left + dp(16f)
+        l.y = kbRect.top - size - dp(14f)
+        val v = keys ?: KeyBar(this, right, { performGlobalAction(GLOBAL_ACTION_BACK) }, { quoteChosen() }).also { keys = it }
+        v.quote = chosen; v.right = right; v.invalidate()
+        if (v.parent == null) runCatching { wm.addView(v, l) } else runCatching { wm.updateViewLayout(v, l) }
+        keysLp = l
+    }
+    fun refreshKeys() { dropKeys(); keys = null; keysLp = null; placeKeys() }
+    private fun dropKeys() { keys?.let { if (it.parent != null) runCatching { wm.removeView(it) } } }
+
+    /** the chosen words, wrapped in quote marks (or the marks taken off when they're already there) */
+    private fun quoteChosen() {
+        val n = runCatching { rootInActiveWindow?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: return
+        val t = n.text?.toString() ?: return
+        val a = n.textSelectionStart; val b = n.textSelectionEnd
+        if (a < 0 || b <= a || b > t.length) return
+        val on = a > 0 && b < t.length && t[a - 1] == '\u201C' && t[b] == '\u201D'
+        val nt = if (on) t.substring(0, a - 1) + t.substring(a, b) + t.substring(b + 1) else t.substring(0, a) + "\u201C" + t.substring(a, b) + "\u201D" + t.substring(b)
+        val args = android.os.Bundle().apply { putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, nt) }
+        if (n.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            val s0 = if (on) a - 1 else a + 1; val s1 = if (on) b - 1 else b + 1
+            n.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_SELECTION, android.os.Bundle().apply {
+                putInt(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, s0)
+                putInt(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, s1) })
+        }
+    }
     override fun onInterrupt() {}
 
     private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
@@ -121,4 +177,43 @@ class ShutterButton(c: Context) : View(c) {
         }
     }
     override fun drawableStateChanged() { super.drawableStateChanged(); invalidate() }
+}
+
+/** The keys above the keyboard: put it away (a down mark) and, while words are chosen, quote marks. Light pads, a thin
+ *  line, a soft shadow, as RimNote's own keyboard key. */
+@SuppressLint("ViewConstructor", "ClickableViewAccessibility")
+class KeyBar(c: Context, var right: Boolean, private val onDrop: () -> Unit, private val onQuote: () -> Unit) : View(c) {
+    var quote = false
+    private val d = c.resources.displayMetrics.density
+    private val pad = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFBF9F6.toInt(); setShadowLayer(4f * d, 0f, 1.5f * d, 0x40000000) }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x33000000; strokeWidth = 1f * d }
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF2B2A28.toInt(); strokeWidth = 2.2f * d; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2B2A28.toInt(); textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+    private var pressedKey = -1
+    init { setLayerType(LAYER_TYPE_SOFTWARE, null); contentDescription = "Put the keyboard away" }
+    /** 0 = put away, 1 = quote; the put-away key sits at the outer edge */
+    private fun keyAt(x: Float): Int { if (!quote) return 0; val s = height.toFloat(); val first = x < s + 5f * d
+        return if (right) (if (first) 1 else 0) else (if (first) 0 else 1) }
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> { pressedKey = keyAt(e.x); invalidate() }
+            android.view.MotionEvent.ACTION_UP -> { val k = keyAt(e.x); val was = pressedKey; pressedKey = -1; invalidate()
+                if (k == was) { performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); if (k == 0) onDrop() else onQuote() } }
+            android.view.MotionEvent.ACTION_CANCEL -> { pressedKey = -1; invalidate() }
+        }
+        return true
+    }
+    override fun onDraw(cv: Canvas) {
+        val s = height.toFloat(); val inset = 4f * d; val gap = 10f * d
+        val slots = if (!quote) listOf(0) else if (right) listOf(1, 0) else listOf(0, 1)
+        slots.forEachIndexed { i, k ->
+            val x0 = i * (s + gap)
+            val r = android.graphics.RectF(x0 + inset, inset, x0 + s - inset, s - inset); val cr = 12f * d * s / (48f * d)
+            pad.color = if (pressedKey == k) 0xFFEDE7DE.toInt() else 0xFFFBF9F6.toInt()
+            cv.drawRoundRect(r, cr, cr, pad); cv.drawRoundRect(r, cr, cr, ring)
+            val cx = r.centerX(); val cy = r.centerY(); val u = r.width() * 0.16f
+            if (k == 0) { val p = android.graphics.Path().apply { moveTo(cx - u * 1.3f, cy - u * 0.55f); lineTo(cx, cy + u * 0.75f); lineTo(cx + u * 1.3f, cy - u * 0.55f) }; cv.drawPath(p, ink) }
+            else { txt.textSize = r.width() * 0.5f; cv.drawText("\u201C\u201D", cx, cy + txt.textSize * 0.55f, txt) }
+        }
+    }
 }
