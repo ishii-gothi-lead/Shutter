@@ -60,15 +60,17 @@ class ShutterService : AccessibilityService() {
         if (ime == null) { dropKeys(); return }
         ime.getBoundsInScreen(kbRect)
         if (kbRect.height() < dp(80f)) { dropKeys(); return }
-        val size = dp(p.getInt("keySize", 48).toFloat()); val gap = dp(10f)
+        // owner, 2026-12-22: on the right it covered send and the microphone; left, 40, as ViePacity's key on the phone
+        val tablet = resources.configuration.smallestScreenWidthDp >= 600
+        val size = dp(p.getInt("keySize2", 40).toFloat()); val gap = dp(10f)
         val n = if (chosen) 2 else 1
         val w = size * n + gap * (n - 1)
-        val right = p.getString("keySide", "right") != "left"
+        val right = p.getString("keySide2", "left") == "right"
         val l = keysLp ?: WindowManager.LayoutParams(w, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START; title = "Shutter keys" }
         l.width = w; l.height = size
-        l.x = if (right) kbRect.right - w - dp(16f) else kbRect.left + dp(16f)
+        l.x = if (right) kbRect.right - w - dp(16f) else kbRect.left + dp(if (tablet) 12f else 6f)
         l.y = kbRect.top - size - dp(14f)
         val v = keys ?: KeyBar(this, right, { performGlobalAction(GLOBAL_ACTION_BACK) }, { quoteChosen() }).also { keys = it }
         v.quote = chosen; v.right = right; v.invalidate()

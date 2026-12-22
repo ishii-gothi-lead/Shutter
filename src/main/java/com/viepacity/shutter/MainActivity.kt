@@ -42,8 +42,8 @@ class MainActivity : Activity() {
             paint(); col.addView(r)
         }
         row(listOf("On" to { p.getBoolean("keys", true) }, "Off" to { !p.getBoolean("keys", true) })) { p.edit().putBoolean("keys", it == 0).apply() }
-        row(listOf("Right" to { p.getString("keySide", "right") != "left" }, "Left" to { p.getString("keySide", "right") == "left" })) { p.edit().putString("keySide", if (it == 0) "right" else "left").apply() }
-        row(listOf(40, 48, 56).map { n -> "Size $n" to { p.getInt("keySize", 48) == n } }) { p.edit().putInt("keySize", listOf(40, 48, 56)[it]).apply() }
+        row(listOf("Left" to { p.getString("keySide2", "left") != "right" }, "Right" to { p.getString("keySide2", "left") == "right" })) { p.edit().putString("keySide2", if (it == 0) "left" else "right").apply() }
+        row(listOf(36, 40, 48).map { n -> "Size $n" to { p.getInt("keySize2", 40) == n } }) { p.edit().putInt("keySize2", listOf(36, 40, 48)[it]).apply() }
         setContentView(col)
     }
 
