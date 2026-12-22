@@ -161,7 +161,8 @@ class ShutterService : AccessibilityService() {
     private fun tuck(v: View, l: WindowManager.LayoutParams) {
         tucked = true; keptX = l.x; (v as? ShutterButton)?.tucked = true
         val w = resources.displayMetrics.widthPixels
-        l.width = dp(26f); l.height = dp(64f); l.x = if (keptX + dp(30f) < w / 2) 0 else w - l.width
+        l.width = dp(44f); l.height = dp(80f); val left = keptX + dp(30f) < w / 2; l.x = if (left) 0 else w - l.width
+        (v as? ShutterButton)?.tabLeft = left
         runCatching { wm.updateViewLayout(v, l) }; v.invalidate()
     }
     private fun untuck(v: View, l: WindowManager.LayoutParams) {
@@ -189,10 +190,11 @@ class ShutterButton(c: Context) : View(c) {
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF2B2A28.toInt(); strokeWidth = 1.8f * d; strokeCap = Paint.Cap.ROUND }
     init { setLayerType(LAYER_TYPE_SOFTWARE, null); contentDescription = "Take a screenshot" }
     var tucked = false
+    var tabLeft = false
     override fun onDraw(cv: Canvas) {
-        if (tucked) { val r = android.graphics.RectF(2f * d, 2f * d, width - 2f * d, height - 2f * d)
+        if (tucked) { val tw = 20f * d; val r = if (tabLeft) android.graphics.RectF(2f * d, 8f * d, tw, height - 8f * d) else android.graphics.RectF(width - tw, 8f * d, width - 2f * d, height - 8f * d)
             cv.drawRoundRect(r, 7f * d, 7f * d, pad); cv.drawRoundRect(r, 7f * d, 7f * d, ring)
-            cv.drawLine(width / 2f, height * 0.3f, width / 2f, height * 0.7f, ink); return }
+            cv.drawLine(r.centerX(), height * 0.35f, r.centerX(), height * 0.65f, ink); return }
         val cx = width / 2f; val cy = height / 2f; val r = width / 2f - 5f * d
         pad.color = if (isPressed) 0xFFEDE7DE.toInt() else 0xFFFAF8F5.toInt()
         cv.drawCircle(cx, cy, r, pad); cv.drawCircle(cx, cy, r, ring)
