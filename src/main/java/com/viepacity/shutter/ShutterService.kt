@@ -139,12 +139,13 @@ class ShutterService : AccessibilityService() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(hold); v.isPressed = false
                     // the tab comes back on a tap, or when pulled away from its edge
-                    if (tucked && e.actionMasked == MotionEvent.ACTION_UP && (!moved || abs(e.rawX - sx) > dp(20f))) {
+                    val act = if (e.actionMasked == MotionEvent.ACTION_UP) tabRelease(tucked, held, moved, abs(e.rawX - sx), dp(20f).toFloat()) else Release.NONE
+                    if (act == Release.UNTUCK) {
                         if (moved) { keptX = e.rawX.toInt() - dp(30f); l.y = e.rawY.toInt() - dp(30f) }
                         untuck(v, l)
                         getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putInt("x", l.x).putInt("y", l.y).apply() }
-                    else if (moved) getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putInt("x", l.x).putInt("y", l.y).apply()
-                    else if (!held && e.actionMasked == MotionEvent.ACTION_UP) shoot(v)
+                    else if (act == Release.SAVE) getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putInt("x", l.x).putInt("y", l.y).apply()
+                    else if (act == Release.SHOOT) shoot(v)
                 }
             }
             true
@@ -248,4 +249,15 @@ class KeyBar(c: Context, var right: Boolean, private val onDrop: () -> Unit, pri
             else { txt.textSize = r.width() * 0.5f; cv.drawText("\u201C\u201D", cx, cy + txt.textSize * 0.55f, txt) }
         }
     }
+}
+
+enum class Release { NONE, SHOOT, SAVE, UNTUCK }
+/** What a lifted finger means (owner, 2026-12-22: "transitions to a handle then bounces back"). The press that folds the
+ *  button into its tab must never also bring it back: only a later tap, or a pull away from the edge, does. */
+fun tabRelease(tucked: Boolean, held: Boolean, moved: Boolean, pulledPx: Float, pullNeededPx: Float): Release = when {
+    held -> Release.NONE                                   // this press folded it: leave it folded
+    tucked && (!moved || pulledPx > pullNeededPx) -> Release.UNTUCK
+    moved -> Release.SAVE
+    tucked -> Release.NONE
+    else -> Release.SHOOT
 }
