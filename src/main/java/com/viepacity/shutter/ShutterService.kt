@@ -56,6 +56,10 @@ class ShutterService : AccessibilityService() {
     private fun placeKeys() {
         val p = getSharedPreferences("shutter", Context.MODE_PRIVATE)
         if (!p.getBoolean("keys", true)) { dropKeys(); return }
+        // RimNote has its own keyboard key: over a RimNote page, Shutter's keys step aside (owner, 2026-12-22: two down
+        // keys stacked on each other)
+        val front = runCatching { windows.firstOrNull { it.isFocused }?.root?.packageName?.toString() }.getOrNull()
+        if (front == "com.viepacity.rimnote") { dropKeys(); return }
         val ime = runCatching { windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrNull()
         if (ime == null) { dropKeys(); return }
         ime.getBoundsInScreen(kbRect)
