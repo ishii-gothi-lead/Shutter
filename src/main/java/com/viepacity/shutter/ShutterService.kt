@@ -139,7 +139,10 @@ class ShutterService : AccessibilityService() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(hold); v.isPressed = false
                     // the tab comes back on a tap, or when pulled away from its edge
-                    if (tucked && e.actionMasked == MotionEvent.ACTION_UP && (!moved || abs(e.rawX - sx) > dp(20f))) untuck(v, l)
+                    if (tucked && e.actionMasked == MotionEvent.ACTION_UP && (!moved || abs(e.rawX - sx) > dp(20f))) {
+                        if (moved) { keptX = e.rawX.toInt() - dp(30f); l.y = e.rawY.toInt() - dp(30f) }
+                        untuck(v, l)
+                        getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putInt("x", l.x).putInt("y", l.y).apply() }
                     else if (moved) getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putInt("x", l.x).putInt("y", l.y).apply()
                     else if (!held && e.actionMasked == MotionEvent.ACTION_UP) shoot(v)
                 }
