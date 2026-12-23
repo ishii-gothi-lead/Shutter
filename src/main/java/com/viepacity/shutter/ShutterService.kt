@@ -51,15 +51,16 @@ class ShutterService : AccessibilityService() {
             fun voice(id: String) = id.contains("voiceime", true) || id.contains("googletts", true) || id.contains(".tts", true)
             val keys = ids.firstOrNull { it.contains("honeyboard", true) } ?: ids.firstOrNull { it.contains("inputmethod.latin", true) }
                 ?: ids.firstOrNull { !voice(it) }
-            if (keys == null) { said("no typing keyboard found among " + ids.size); return }
-            val ok = runCatching { softKeyboardController.switchToInputMethod(keys) }.getOrDefault(false)
-            said((if (ok) "switched to " else "Android refused the switch to ") + keys)
+            if (keys == null && i.action != "com.viepacity.shutter.VOICE") { said("no typing keyboard found among " + ids.size); return }
+            val target = if (i.action == "com.viepacity.shutter.VOICE") ids.firstOrNull { voice(it) } ?: run { said("no voice typing among the keyboards"); return } else keys ?: return
+            val ok = runCatching { softKeyboardController.switchToInputMethod(target) }.getOrDefault(false)
+            said((if (ok) "switched to " else "Android refused the switch to ") + target)
         }
     }
     private var asking = false
     private fun listen() { if (asking) return; asking = true
-        runCatching { if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(keyboardAsk, android.content.IntentFilter("com.viepacity.shutter.KEYBOARD"), Context.RECEIVER_EXPORTED)
-            else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(keyboardAsk, android.content.IntentFilter("com.viepacity.shutter.KEYBOARD")) } }
+        runCatching { if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(keyboardAsk, android.content.IntentFilter("com.viepacity.shutter.KEYBOARD").apply { addAction("com.viepacity.shutter.VOICE") }, Context.RECEIVER_EXPORTED)
+            else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(keyboardAsk, android.content.IntentFilter("com.viepacity.shutter.KEYBOARD").apply { addAction("com.viepacity.shutter.VOICE") }) } }
     override fun onDestroy() { hide(); dropKeys(); if (asking) runCatching { unregisterReceiver(keyboardAsk) }; instance = null; super.onDestroy() }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
@@ -183,8 +184,11 @@ class ShutterService : AccessibilityService() {
     /** Out of the picture, the tablet's own screenshot, then back. */
     private fun shoot(v: View) {
         v.alpha = 0f
-        main.postDelayed({ performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT) }, 120)
-        main.postDelayed({ v.alpha = 1f }, 1300)
+        // RimNote's floating page and ViePacity's Dock step out of the picture for the instant (owner, 2026-12-23)
+        for (pk in listOf("com.viepacity.rimnote", "com.viepacity.app")) runCatching { sendBroadcast(android.content.Intent("com.viepacity.CAPTURE").setPackage(pk).putExtra("on", true)) }
+        main.postDelayed({ performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT) }, 220)
+        main.postDelayed({ v.alpha = 1f
+            for (pk in listOf("com.viepacity.rimnote", "com.viepacity.app")) runCatching { sendBroadcast(android.content.Intent("com.viepacity.CAPTURE").setPackage(pk).putExtra("on", false)) } }, 1300)
     }
 
     /* Hold (owner, 2026-12-22: "it disappears, without an indication of where it went"): the button folds into a slim
@@ -217,8 +221,9 @@ class ShutterService : AccessibilityService() {
 /** The button: a light pad, a thin line, a soft shadow, a shutter drawn in line. */
 class ShutterButton(c: Context) : View(c) {
     private val d = c.resources.displayMetrics.density
-    private val pad = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFAF8F5.toInt(); setShadowLayer(4f * d, 0f, 1.5f * d, 0x40000000) }
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x33000000; strokeWidth = 1f * d }
+    // cream with an orange ring (owner, 2026-12-23, "RimNote · R265 Shutter colours")
+    private val pad = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF3E7D3.toInt(); setShadowLayer(4f * d, 0f, 1.5f * d, 0x40000000) }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFE8743B.toInt(); strokeWidth = 2f * d }
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF2B2A28.toInt(); strokeWidth = 1.8f * d; strokeCap = Paint.Cap.ROUND }
     init { setLayerType(LAYER_TYPE_SOFTWARE, null); contentDescription = "Take a screenshot" }
     var tucked = false
@@ -228,7 +233,7 @@ class ShutterButton(c: Context) : View(c) {
             cv.drawRoundRect(r, 7f * d, 7f * d, pad); cv.drawRoundRect(r, 7f * d, 7f * d, ring)
             cv.drawLine(r.centerX(), height * 0.35f, r.centerX(), height * 0.65f, ink); return }
         val cx = width / 2f; val cy = height / 2f; val r = width / 2f - 5f * d
-        pad.color = if (isPressed) 0xFFEDE7DE.toInt() else 0xFFFAF8F5.toInt()
+        pad.color = if (isPressed) 0xFFE9DAC2.toInt() else 0xFFF3E7D3.toInt()
         cv.drawCircle(cx, cy, r, pad); cv.drawCircle(cx, cy, r, ring)
         val R = r * 0.55f; val ri = R * 0.42f
         cv.drawCircle(cx, cy, R, ink)
