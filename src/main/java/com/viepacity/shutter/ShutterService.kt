@@ -39,12 +39,21 @@ class ShutterService : AccessibilityService() {
 
     /* RimNote's red back key (owner, 2026-12-23): from Google's voice panel back to the keyboard. Android lets a helper
        like Shutter switch keyboards; RimNote asks, Shutter switches to the first keyboard that isn't the voice panel. */
+    /* Back to the keyboard (owner, 2026-12-23: "it makes the blank keyboard area drop and come right back"): the
+       typing keyboard is picked from Android's own list of keyboards (Samsung's first, then Gboard, then any that
+       isn't a voice panel), and RimNote is told what happened, for its voice record. */
     private val keyboardAsk = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, i: android.content.Intent) {
-            if (android.os.Build.VERSION.SDK_INT < 30) return
-            val ids = runCatching { android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ENABLED_INPUT_METHODS) }.getOrNull() ?: return
-            val keys = ids.split(':').map { it.substringBefore(';') }.firstOrNull { it.isNotBlank() && !it.contains("voiceime", true) && !it.contains("tts", true) } ?: return
-            runCatching { softKeyboardController.switchToInputMethod(keys) }
+            val said = { r: String -> runCatching { sendBroadcast(android.content.Intent("com.viepacity.rimnote.KEYBOARD_SAID").setPackage("com.viepacity.rimnote").putExtra("r", r)) } }
+            if (android.os.Build.VERSION.SDK_INT < 30) { said("Android too old to switch"); return }
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            val ids = runCatching { imm.enabledInputMethodList.map { it.id } }.getOrNull().orEmpty()
+            fun voice(id: String) = id.contains("voiceime", true) || id.contains("googletts", true) || id.contains(".tts", true)
+            val keys = ids.firstOrNull { it.contains("honeyboard", true) } ?: ids.firstOrNull { it.contains("inputmethod.latin", true) }
+                ?: ids.firstOrNull { !voice(it) }
+            if (keys == null) { said("no typing keyboard found among " + ids.size); return }
+            val ok = runCatching { softKeyboardController.switchToInputMethod(keys) }.getOrDefault(false)
+            said((if (ok) "switched to " else "Android refused the switch to ") + keys)
         }
     }
     private var asking = false
