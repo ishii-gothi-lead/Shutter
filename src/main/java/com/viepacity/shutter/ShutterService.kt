@@ -30,13 +30,28 @@ class ShutterService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
 
     override fun onServiceConnected() {
+        listen()
         super.onServiceConnected()
         instance = this
         wm = getSystemService(WindowManager::class.java)
         if (!hidden(this)) show()
     }
 
-    override fun onDestroy() { hide(); dropKeys(); instance = null; super.onDestroy() }
+    /* RimNote's red back key (owner, 2026-12-23): from Google's voice panel back to the keyboard. Android lets a helper
+       like Shutter switch keyboards; RimNote asks, Shutter switches to the first keyboard that isn't the voice panel. */
+    private val keyboardAsk = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: android.content.Intent) {
+            if (android.os.Build.VERSION.SDK_INT < 30) return
+            val ids = runCatching { android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ENABLED_INPUT_METHODS) }.getOrNull() ?: return
+            val keys = ids.split(':').map { it.substringBefore(';') }.firstOrNull { it.isNotBlank() && !it.contains("voiceime", true) && !it.contains("tts", true) } ?: return
+            runCatching { softKeyboardController.switchToInputMethod(keys) }
+        }
+    }
+    private var asking = false
+    private fun listen() { if (asking) return; asking = true
+        runCatching { if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(keyboardAsk, android.content.IntentFilter("com.viepacity.shutter.KEYBOARD"), Context.RECEIVER_EXPORTED)
+            else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(keyboardAsk, android.content.IntentFilter("com.viepacity.shutter.KEYBOARD")) } }
+    override fun onDestroy() { hide(); dropKeys(); if (asking) runCatching { unregisterReceiver(keyboardAsk) }; instance = null; super.onDestroy() }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
         when (e.eventType) {
