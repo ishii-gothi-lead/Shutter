@@ -1,5 +1,5 @@
 <resources>
-    <string name="a11y_desc">Shutter puts one floating button on the screen. Tap it to take a screenshot, drag it to move it. While a keyboard is up, a key above it puts it away; while words are chosen in a text box, a quote key wraps them in quote marks. Go to takes a place number such as R278 straight back to where it stands in the app in front, with a Back key to return; only then does Shutter read the screen in front of you. Otherwise it reads only the text box you are writing in, and only when you tap the quote key. Nothing leaves the device.</string>
+    <string name="a11y_desc">Shutter puts one floating button on the screen. Tap it to take a screenshot, drag it to move it. While a keyboard is up, a key above it puts it away; while words are chosen in a text box, a quote key wraps them in quote marks. A place number such as R278 gets a faint orange line in any app; tap it and Shutter takes you to where that number stands, with a Back key to return. To find those numbers and their places, Shutter reads the words on the screen in front of you, on the device only. Nothing leaves the device.</string>
     <string name="go_short">Go to</string>
     <string name="go_long">Go to a place number</string>
 </resources>

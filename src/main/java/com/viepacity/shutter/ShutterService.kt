@@ -54,6 +54,14 @@ class ShutterService : AccessibilityService() {
             for (k in 0 until n.childCount) find(n.getChild(k))?.let { return it }
             return null
         }
+        // already listening ("Tap to pause"): leave it be, a tap would pause it (the second tone, owner, 2026-12-24)
+        fun says(n: android.view.accessibility.AccessibilityNodeInfo?, w: String, d: Int = 0): Boolean {
+            if (n == null || d > 40) return false
+            if (((n.text ?: "").toString() + " " + (n.contentDescription ?: "").toString()).contains(w, true)) return true
+            for (k in 0 until n.childCount) if (says(n.getChild(k), w, d + 1)) return true
+            return false
+        }
+        if (says(root, "pause") || says(root, "listening")) return true
         val mic = find(root) ?: return false
         return mic.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
     }
@@ -82,13 +90,15 @@ class ShutterService : AccessibilityService() {
     private fun listen() { if (asking) return; asking = true
         runCatching { if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(keyboardAsk, android.content.IntentFilter("com.viepacity.shutter.KEYBOARD").apply { addAction("com.viepacity.shutter.VOICE") }, Context.RECEIVER_EXPORTED)
             else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(keyboardAsk, android.content.IntentFilter("com.viepacity.shutter.KEYBOARD").apply { addAction("com.viepacity.shutter.VOICE") }) } }
-    override fun onDestroy() { hide(); dropKeys(); if (asking) runCatching { unregisterReceiver(keyboardAsk) }; instance = null; super.onDestroy() }
+    override fun onDestroy() { hide(); dropKeys(); clearMarks(); if (asking) runCatching { unregisterReceiver(keyboardAsk) }; instance = null; super.onDestroy() }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
         when (e.eventType) {
             AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> { chosen = e.toIndex > e.fromIndex && e.fromIndex >= 0; placeKeys() }
             AccessibilityEvent.TYPE_VIEW_FOCUSED -> { chosen = false; placeKeys() }
-            else -> placeKeys()
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> { clearMarks(); markSoon(450) }
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> markSoon(700)
+            else -> { placeKeys(); markSoon(450) }
         }
     }
 
@@ -276,10 +286,10 @@ class ShutterService : AccessibilityService() {
         c.text = text; c.setOnClickListener { onTap() }
         c.setOnLongClickListener { dropChip(); true }
     }
-    private fun dropChip() { goStop = true; goChip?.let { runCatching { wm.removeView(it) } }; goChip = null }
+    private fun dropChip() { goStop = true; goChip?.let { runCatching { wm.removeView(it) } }; goChip = null; markSoon(500) }
 
     fun goTo(ref: String) {
-        dropChip(); goStop = false; goSteps = 0; goRef = ref
+        clearMarks(); dropChip(); goStop = false; goSteps = 0; goRef = ref
         main.postDelayed({
             val root = rootInActiveWindow ?: return@postDelayed
             // where you are now: the last words on screen, to come back to
@@ -321,6 +331,58 @@ class ShutterService : AccessibilityService() {
             main.postDelayed({ fwd() }, 200)
         }
         fwd()
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Place numbers you can tap (owner, 2026-12-24: "let that number be a tappable object that takes me straight back to
+    // that location… usable on any application"). Wherever a number such as R278 shows in the app in front, a faint
+    // orange line is drawn under it; tap it and Shutter goes there (Go to, above), with Back to return. Each mark is a
+    // small window over the number alone; nothing covers the screen.
+    private val marks = mutableListOf<View>()
+    private val markRun = Runnable { markNow() }
+    private fun marksOn() = getSharedPreferences("shutter", Context.MODE_PRIVATE).getBoolean("marks", true)
+    private fun markSoon(ms: Long) { main.removeCallbacks(markRun); main.postDelayed(markRun, ms) }
+    fun clearMarks() { marks.forEach { runCatching { wm.removeView(it) } }; marks.clear() }
+    private val refRe = Regex("(?<![A-Za-z0-9])R\\d{1,4}(?![0-9])")
+    private fun markNow() {
+        clearMarks()
+        if (!marksOn() || goChip != null) return
+        val root = rootInActiveWindow ?: return
+        val pkg = root.packageName?.toString() ?: return
+        if (pkg == packageName || pkg.contains("systemui") || pkg.contains("launcher")) return
+        val found = mutableListOf<Pair<String, android.graphics.RectF>>()
+        val all = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(root, all)
+        val screen = android.graphics.Rect(0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+        for ((t, n) in all) {
+            if (n.text == null) continue
+            for (m in refRe.findAll(t)) {
+                if (found.size >= 24) break
+                val args = android.os.Bundle().apply {
+                    putInt(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, m.range.first)
+                    putInt(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, m.value.length) }
+                if (!runCatching { n.refreshWithExtraData(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, args) }.getOrDefault(false)) continue
+                @Suppress("DEPRECATION")
+                val boxes = runCatching { n.extras.getParcelableArray(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY) }.getOrNull() ?: continue
+                var r: android.graphics.RectF? = null
+                for (b in boxes) { val f = b as? android.graphics.RectF ?: continue; if (r == null) r = android.graphics.RectF(f) else r.union(f) }
+                val rr = r ?: continue
+                if (rr.width() < 4f || !screen.contains(rr.centerX().toInt(), rr.centerY().toInt())) continue
+                found.add(m.value to rr)
+            }
+        }
+        for ((ref, r) in found) {
+            val v = object : View(this) {
+                val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE8743B.toInt(); strokeWidth = 2f * resources.displayMetrics.density; strokeCap = Paint.Cap.ROUND }
+                override fun onDraw(cv: Canvas) { val y = height - pen.strokeWidth; cv.drawLine(pen.strokeWidth, y, width - pen.strokeWidth, y, pen) }
+            }
+            v.contentDescription = "Go to $ref"
+            v.setOnClickListener { clearMarks(); goTo(ref) }
+            val pad = dp(4f)
+            val l = WindowManager.LayoutParams(r.width().toInt() + pad * 2, r.height().toInt() + pad, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = r.left.toInt() - pad; y = r.top.toInt(); title = "Shutter place mark" }
+            if (runCatching { wm.addView(v, l) }.isSuccess) marks.add(v)
+        }
     }
 
     companion object {
