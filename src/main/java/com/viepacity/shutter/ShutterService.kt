@@ -336,7 +336,7 @@ class ShutterService : AccessibilityService() {
     // ---------------------------------------------------------------------------------------------------------------
     // Place numbers you can tap (owner, 2026-12-24: "let that number be a tappable object that takes me straight back to
     // that location… usable on any application"). Wherever a number such as R278 shows in the app in front, a faint
-    // orange line is drawn under it; tap it and Shutter goes there (Go to, above), with Back to return. Each mark is a
+    // red line is drawn under it; tap it and Shutter goes there (Go to, above), with Back to return. Each mark is a
     // small window over the number alone; nothing covers the screen.
     private val marks = mutableListOf<View>()
     private val markRun = Runnable { markNow() }
@@ -372,7 +372,7 @@ class ShutterService : AccessibilityService() {
         }
         for ((ref, r) in found) {
             val v = object : View(this) {
-                val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE8743B.toInt(); strokeWidth = 2f * resources.displayMetrics.density; strokeCap = Paint.Cap.ROUND }
+                val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE5392B.toInt(); strokeWidth = 2f * resources.displayMetrics.density; strokeCap = Paint.Cap.ROUND }
                 override fun onDraw(cv: Canvas) { val y = height - pen.strokeWidth; cv.drawLine(pen.strokeWidth, y, width - pen.strokeWidth, y, pen) }
             }
             v.contentDescription = "Go to $ref"

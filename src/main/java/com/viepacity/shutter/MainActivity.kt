@@ -47,7 +47,7 @@ class MainActivity : Activity() {
         // place numbers you can tap (owner, 2026-12-24)
         col.addView(TextView(this).apply { text = "Place numbers you can tap"; textSize = 21f; setTextColor(0xFF2B2A28.toInt()); paint.isFakeBoldText = true
             setPadding(0, (34 * d).toInt(), 0, (4 * d).toInt()) })
-        col.addView(TextView(this).apply { text = "A number such as R278 gets a faint orange line in any app. Tap it to go to where that number stands; Back returns you."
+        col.addView(TextView(this).apply { text = "A number such as R278 gets a faint red line in any app. Tap it to go to where that number stands; Back returns you."
             textSize = 17f; setTextColor(0xFF5E5850.toInt()); setPadding(0, 0, 0, (8 * d).toInt()) })
         row(listOf("On" to { p.getBoolean("marks", true) }, "Off" to { !p.getBoolean("marks", true) })) { p.edit().putBoolean("marks", it == 0).apply(); if (it == 1) ShutterService.instance?.clearMarks() }
         setContentView(col)
