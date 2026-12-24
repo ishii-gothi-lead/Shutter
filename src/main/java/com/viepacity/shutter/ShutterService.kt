@@ -21,7 +21,7 @@ import kotlin.math.sin
 /**
  * Shutter (owner, 2026-12-21): one floating button. Tap it and the tablet takes its own screenshot, saved to Gallery;
  * the button steps out of the picture for that instant. Drag it anywhere; it stays where left. Hold it to tuck it away
- * until Shutter is opened again. It reads nothing on the screen.
+ * until Shutter is opened again. It reads the screen only when asked to Go to a place (owner, 2026-12-24).
  */
 class ShutterService : AccessibilityService() {
     private lateinit var wm: WindowManager
@@ -233,9 +233,105 @@ class ShutterService : AccessibilityService() {
         hide()
     }
 
+    // ---------------------------------------------------------------------------------------------------------------
+    // Go to (owner, 2026-12-24): "let that number be a tappable object that takes me straight back to that location, and
+    // a back button that takes me back to the conversation". Shutter scrolls the app in front back, screen by screen,
+    // until a line opening with the number (as "R278 •") is in view; a Back key then scrolls forward to where you were.
+    private var goChip: android.widget.TextView? = null
+    private var goSteps = 0
+    private var goAnchor: String? = null
+    private var goStop = false
+    private var goRef = ""
+
+    private fun scroller(n: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
+        if (n == null) return null
+        var best: android.view.accessibility.AccessibilityNodeInfo? = null; var area = 0
+        fun walk(x: android.view.accessibility.AccessibilityNodeInfo?, depth: Int) {
+            if (x == null || depth > 60) return
+            if (x.isScrollable) { val r = android.graphics.Rect(); x.getBoundsInScreen(r); val a = r.width() * r.height(); if (a > area) { area = a; best = x } }
+            for (k in 0 until x.childCount) walk(x.getChild(k), depth + 1)
+        }
+        walk(n, 0); return best
+    }
+    private fun texts(n: android.view.accessibility.AccessibilityNodeInfo?, out: MutableList<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>, depth: Int = 0) {
+        if (n == null || depth > 60) return
+        val t = (n.text ?: n.contentDescription)?.toString()
+        if (!t.isNullOrBlank()) out.add(t to n)
+        for (k in 0 until n.childCount) texts(n.getChild(k), out, depth + 1)
+    }
+    /** the place itself: a line that opens with the number, then a bullet or a dot ("R278 • Index tabs") */
+    private fun placeIn(root: android.view.accessibility.AccessibilityNodeInfo?, ref: String): android.view.accessibility.AccessibilityNodeInfo? {
+        val re = Regex("(^|\\n)\\s*\\**" + Regex.escape(ref) + "\\s*[\u2022\u00b7\\-\u2013\u2014:]", RegexOption.IGNORE_CASE)
+        val all = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(root, all)
+        return all.lastOrNull { re.containsMatchIn(it.first) }?.second
+    }
+    private fun chip(text: String, onTap: () -> Unit) {
+        val c = goChip ?: android.widget.TextView(this).also { v ->
+            v.textSize = 17f; v.setTextColor(0xFF2B2A28.toInt()); v.setPadding(dp(18f), dp(10f), dp(18f), dp(10f))
+            v.background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFF3E7D3.toInt()); cornerRadius = dp(22f).toFloat(); setStroke(dp(2f), 0xFFE8743B.toInt()) }
+            v.elevation = dp(6f).toFloat()
+            val l = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(96f); title = "Shutter Go to" }
+            runCatching { wm.addView(v, l) }; goChip = v }
+        c.text = text; c.setOnClickListener { onTap() }
+        c.setOnLongClickListener { dropChip(); true }
+    }
+    private fun dropChip() { goStop = true; goChip?.let { runCatching { wm.removeView(it) } }; goChip = null }
+
+    fun goTo(ref: String) {
+        dropChip(); goStop = false; goSteps = 0; goRef = ref
+        main.postDelayed({
+            val root = rootInActiveWindow ?: return@postDelayed
+            // where you are now: the last words on screen, to come back to
+            val now = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(root, now)
+            goAnchor = now.lastOrNull { it.first.length > 24 }?.first
+            chip("Looking for $ref \u00b7 tap to stop") { dropChip() }
+            step()
+        }, 450)
+    }
+    private fun step() {
+        if (goStop) return
+        val root = rootInActiveWindow
+        val hit = placeIn(root, goRef)
+        if (hit != null) {
+            hit.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
+            chip("Back to where you were") { goBack() }
+            return
+        }
+        val sc = scroller(root)
+        if (sc == null || goSteps >= 600 || !sc.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+            chip("$goRef not found \u00b7 Back") { goBack() }; return
+        }
+        goSteps++
+        main.postDelayed({ step() }, 220)
+    }
+    private fun goBack() {
+        goStop = false
+        val total = goSteps
+        chip("Going back \u00b7 tap to stop") { dropChip() }
+        var done = 0
+        fun fwd() {
+            if (goStop) return
+            val root = rootInActiveWindow
+            val anchor = goAnchor
+            if (done >= total && (anchor == null || run { val all = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(root, all); all.any { it.first == anchor } } || done >= total + 12)) { dropChip(); return }
+            val sc = scroller(root)
+            if (sc == null || !sc.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) { dropChip(); return }
+            done++
+            main.postDelayed({ fwd() }, 200)
+        }
+        fwd()
+    }
+
     companion object {
         var instance: ShutterService? = null
         fun hidden(c: Context) = c.getSharedPreferences("shutter", Context.MODE_PRIVATE).getBoolean("hidden", false)
+        /** "R278", "r 278" or a bare "278" all become "R278" */
+        fun refOf(raw: String): String? {
+            val m = Regex("([A-Za-z]{1,3})?\\s*(\\d{1,5})").find(raw.trim()) ?: return null
+            val letters = m.groupValues[1].ifBlank { "R" }.uppercase()
+            return letters + m.groupValues[2]
+        }
     }
 }
 

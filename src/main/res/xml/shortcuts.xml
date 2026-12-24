@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="goto" android:enabled="true" android:icon="@mipmap/ic_shutter"
+        android:shortcutShortLabel="@string/go_short" android:shortcutLongLabel="@string/go_long">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.viepacity.shutter"
+            android:targetClass="com.viepacity.shutter.GoActivity" />
+    </shortcut>
+</shortcuts>

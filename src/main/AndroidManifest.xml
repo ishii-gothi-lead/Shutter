@@ -8,6 +8,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity>
+        <!-- Go to (owner, 2026-12-24): "Go to" in the menu over chosen words, or typed from Shutter's icon -->
+        <activity android:name=".GoActivity" android:exported="true" android:label="Go to"
+            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" android:excludeFromRecents="true" android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
         <service android:name=".ShutterService" android:exported="false" android:label="Shutter"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
