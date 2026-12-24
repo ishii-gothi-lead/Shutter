@@ -42,6 +42,21 @@ class ShutterService : AccessibilityService() {
     /* Back to the keyboard (owner, 2026-12-23: "it makes the blank keyboard area drop and come right back"): the
        typing keyboard is picked from Android's own list of keyboards (Samsung's first, then Gboard, then any that
        isn't a voice panel), and RimNote is told what happened, for its voice record. */
+    /** Find the voice panel's microphone (its "Tap to speak" button) and tap it. */
+    private fun tapVoiceMic(): Boolean {
+        val w = runCatching { windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrNull() ?: return false
+        val root = w.root ?: return false
+        val words = listOf("speak", "microphone", "mic", "voice", "listen")
+        fun find(n: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
+            if (n == null) return null
+            val d = ((n.contentDescription ?: "").toString() + " " + (n.text ?: "").toString() + " " + (n.viewIdResourceName ?: "")).lowercase()
+            if (n.isClickable && words.any { d.contains(it) } && !d.contains("setting")) return n
+            for (k in 0 until n.childCount) find(n.getChild(k))?.let { return it }
+            return null
+        }
+        val mic = find(root) ?: return false
+        return mic.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+    }
     private val keyboardAsk = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, i: android.content.Intent) {
             val said = { r: String -> runCatching { sendBroadcast(android.content.Intent("com.viepacity.rimnote.KEYBOARD_SAID").setPackage("com.viepacity.rimnote").putExtra("r", r)) } }
@@ -52,6 +67,12 @@ class ShutterService : AccessibilityService() {
             val keys = ids.firstOrNull { it.contains("honeyboard", true) } ?: ids.firstOrNull { it.contains("inputmethod.latin", true) }
                 ?: ids.firstOrNull { !voice(it) }
             if (keys == null && i.action != "com.viepacity.shutter.VOICE") { said("no typing keyboard found among " + ids.size); return }
+            // voice typing already up: tap its own microphone, so it listens again (owner, 2026-12-24: the microphone
+            // must stay and work every time)
+            if (i.action == "com.viepacity.shutter.VOICE") {
+                val cur = runCatching { android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD) }.getOrNull() ?: ""
+                if (voice(cur)) { said(if (tapVoiceMic()) "tapped voice typing's microphone" else "voice typing is up; its microphone wasn't found"); return }
+            }
             val target = if (i.action == "com.viepacity.shutter.VOICE") ids.firstOrNull { voice(it) } ?: run { said("no voice typing among the keyboards"); return } else keys ?: return
             val ok = runCatching { softKeyboardController.switchToInputMethod(target) }.getOrDefault(false)
             said((if (ok) "switched to " else "Android refused the switch to ") + target)
