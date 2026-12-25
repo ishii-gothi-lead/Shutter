@@ -532,7 +532,8 @@ class ShutterService : AccessibilityService() {
     private fun node(root: android.view.accessibility.AccessibilityNodeInfo?, words: List<String>, d: Int = 0): android.view.accessibility.AccessibilityNodeInfo? {
         if (root == null || d > 60) return null
         val t = ((root.text ?: "").toString() + " " + (root.contentDescription ?: "").toString()).lowercase().trim()
-        if (t.isNotBlank() && words.any { t.contains(it) } && t.length < 60) return root
+        val never = listOf("usage", "billing", "log out", "sign out", "delete", "upgrade", "buy", "subscription", "archive", "clear")
+        if (t.isNotBlank() && words.any { t.contains(it) } && t.length < 60 && never.none { t.contains(it) }) return root
         for (k in 0 until root.childCount) node(root.getChild(k), words, d + 1)?.let { return it }
         return null
     }
@@ -590,7 +591,9 @@ class ShutterService : AccessibilityService() {
                     val eds = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>(); editable(root, eds)
                     if (eds.isEmpty()) { node(root, listOf("enable customization", "enable customisation"))?.let { press(it) }; main.postDelayed(this, 500); return }
                     val hints = listOf("respond", "traits", "preferences", "instructions", "know about")
-                    val ed = eds.firstOrNull { e -> val h = ((e.hintText ?: "").toString() + " " + (e.contentDescription ?: "").toString() + " " + (e.text ?: "").toString()).lowercase(); hints.any { h.contains(it) } } ?: eds.last()
+                    val chatBox = listOf("message", "reply", "ask ", "ask anything", "chat with", "talk to")
+                    val ed = eds.firstOrNull { e -> val h = ((e.hintText ?: "").toString() + " " + (e.contentDescription ?: "").toString() + " " + (e.text ?: "").toString()).lowercase(); hints.any { h.contains(it) } && chatBox.none { h.contains(it) } }
+                    if (ed == null) { if (tries > 40) { fail(); return }; main.postDelayed(this, 500); return }
                     val have = (ed.text ?: "").toString().let { if (ed.isShowingHintText) "" else it }
                     if (!have.contains("\u00a71 \u2022")) {
                         val args = android.os.Bundle().apply { putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, if (have.isBlank()) TEACH_LINE else have.trimEnd() + "\n\n" + TEACH_LINE) }
@@ -600,7 +603,7 @@ class ShutterService : AccessibilityService() {
                     phase = 2; main.postDelayed(this, 600)
                 }
                 else -> {
-                    val sv = node(root, listOf("save", "update", "done"))
+                    val sv = node(root, listOf("save", "update", "done"))?.takeUnless { ((it.contentDescription ?: "").toString() + (it.text ?: "")).lowercase().contains("send") }
                     if (sv != null && press(sv)) { done(); return }
                     main.postDelayed(this, 500)
                 }
