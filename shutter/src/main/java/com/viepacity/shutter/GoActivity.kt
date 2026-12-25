@@ -29,8 +29,8 @@ class GoActivity : Activity() {
             setPadding((24 * d).toInt(), (22 * d).toInt(), (24 * d).toInt(), (18 * d).toInt()); setBackgroundColor(0xFFFAF8F5.toInt())
         }
         col.addView(TextView(this).apply { text = "Go to"; textSize = 24f; setTextColor(0xFF2B2A28.toInt()); paint.isFakeBoldText = true })
-        col.addView(TextView(this).apply { text = "The number of the place, such as R278"; textSize = 17f; setTextColor(0xFF5E5850.toInt()); setPadding(0, (6 * d).toInt(), 0, (12 * d).toInt()) })
-        val field = EditText(this).apply { hint = "R278"; textSize = 22f; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS; imeOptions = EditorInfo.IME_ACTION_GO; setSingleLine() }
+        col.addView(TextView(this).apply { text = "A place number, such as R278, or words to find, such as: dogs fighting, neighbor pays bill"; textSize = 17f; setTextColor(0xFF5E5850.toInt()); setPadding(0, (6 * d).toInt(), 0, (12 * d).toInt()) })
+        val field = EditText(this).apply { hint = "R278 or words"; textSize = 22f; inputType = InputType.TYPE_CLASS_TEXT; imeOptions = EditorInfo.IME_ACTION_GO; setSingleLine() }
         col.addView(field)
         val btn = Button(this).apply { text = "Go"; textSize = 18f; isAllCaps = false }
         col.addView(btn)
@@ -41,13 +41,16 @@ class GoActivity : Activity() {
         field.requestFocus()
     }
 
-    private fun go(raw: String) {
-        val ref = ShutterService.refOf(raw)
+    private fun go(raw0: String) {
+        val raw = raw0.trim().trim(':', '.', ',', ';', '\u2022', '*', ' ', '"', '\u201C', '\u201D')
+        // a place number alone ("R278", "278", "\u00a712") goes to that place; anything else is words to find
+        val isRef = Regex("^\\s*([A-Za-z]{1,3}|\u00a7)?\\s*\\d{1,5}\\s*$").matches(raw)
+        val ref = if (isRef) ShutterService.refOf(raw.replace("\u00a7", "\u00a7")) else null
         val s = ShutterService.instance
         when {
-            ref == null -> Toast.makeText(this, "No place number in \u201C${raw.take(30)}\u201D", Toast.LENGTH_SHORT).show()
             s == null -> Toast.makeText(this, "Turn Shutter on first, in its own screen", Toast.LENGTH_LONG).show()
-            else -> s.goTo(ref)
+            ref != null -> s.goTo(if (raw.trim().startsWith("\u00a7")) "\u00a7" + ref.drop(1) else ref)
+            !s.goWords(raw) -> Toast.makeText(this, "Nothing to find in \u201C${raw.take(30)}\u201D", Toast.LENGTH_SHORT).show()
         }
         finish()
     }

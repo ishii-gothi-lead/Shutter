@@ -368,8 +368,9 @@ class ShutterService : AccessibilityService() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START
                 x = if (dockRight) w - pw - dp(84f) else dp(84f); y = (l.y - dp(140f)).coerceIn(dp(40f), (h - dp(520f)).coerceAtLeast(dp(40f))); title = "Shutter settings" }
-        val restCard = Runnable { card.animate().alpha(0.4f).setDuration(900).start() }
-        fun wake() { card.animate().cancel(); card.animate().alpha(1f).setDuration(250).start(); main.removeCallbacks(restCard); main.postDelayed(restCard, 6000) }
+        // the card stays fully clear while it's open (owner, 2026-12-25: "should not dim")
+        val restCard = Runnable { }
+        fun wake() { }
         panelRest = restCard
         card.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { closePanel(); true } else false }
         scroll.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_DOWN) wake(); false }
@@ -487,11 +488,29 @@ class ShutterService : AccessibilityService() {
         for (k in 0 until n.childCount) texts(n.getChild(k), out, depth + 1)
     }
     /** the place itself: a line that opens with the number, then a bullet or a dot ("R278 • Index tabs") */
-    private fun placeIn(root: android.view.accessibility.AccessibilityNodeInfo?, ref: String): android.view.accessibility.AccessibilityNodeInfo? {
-        val re = Regex("(^|\\n)\\s*\\**" + Regex.escape(ref) + "\\s*\\**\\s*[\u2022\u00b7]", RegexOption.IGNORE_CASE)
-        val all = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(root, all)
-        return all.lastOrNull { re.containsMatchIn(it.first) }?.second
+    /* What Go to looks for (owner, 2026-12-25: "you should not rely only on a reference number"): a place number
+       ("R457 •" opening a line), or words: "dogs fighting, neighbor pays bill" finds the passage that holds all of them,
+       in any order, with their endings loosened (fighting = fight, pays = pay, dogs = dog). */
+    class Target(val label: String, val hit: (String) -> Boolean, val spot: (String) -> IntRange?)
+    private var goT: Target? = null
+    private fun refTarget(ref: String) = Target(ref, { placeRe(ref).containsMatchIn(it) }, { t -> t.indexOf(ref, ignoreCase = true).takeIf { it >= 0 }?.let { it until it + ref.length } })
+    private val STOP = setOf("a","an","the","and","or","of","to","in","on","at","for","with","by","is","was","were","be","been","it","its","his","her","their","my","your","our","that","this","these","those","as","from","who","what","when","where","how","did","do","does","over","after","before","then","than","so","but","not")
+    private fun stem(w: String): String { var x = w.lowercase().filter { it.isLetterOrDigit() }
+        for (suf in listOf("ing", "ied", "ies", "ed", "es", "s")) if (x.length - suf.length >= 3 && x.endsWith(suf)) { x = x.dropLast(suf.length); break }
+        return x }
+    fun wordsTarget(q: String): Target? {
+        val want = q.split(Regex("[\\s,;]+")).map { it.trim() }.filter { it.isNotEmpty() && it.lowercase() !in STOP }.map { stem(it) }.filter { it.length >= 2 }.distinct()
+        if (want.isEmpty()) return null
+        fun words(t: String) = Regex("[\\p{L}\\p{N}']+").findAll(t).map { it.value to it.range }.toList()
+        fun has(t: String): Boolean { val ws = words(t).map { stem(it.first) }; return want.all { w -> ws.any { it.startsWith(w) || w.startsWith(it) && it.length >= 3 } } }
+        return Target(q.trim().take(40), { has(it) }, { t -> words(t).firstOrNull { (x, _) -> val sx = stem(x); want.any { sx.startsWith(it) } }?.second })
     }
+    private fun targetIn(root: android.view.accessibility.AccessibilityNodeInfo?, t: Target): android.view.accessibility.AccessibilityNodeInfo? {
+        val all = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(root, all)
+        val sr = android.graphics.Rect(); scroller(root)?.getBoundsInScreen(sr); val b = android.graphics.Rect()
+        return all.lastOrNull { (s0, n) -> t.hit(s0) && (sr.isEmpty || run { n.getBoundsInScreen(b); b.bottom > sr.top + dp(8f) && b.top < sr.bottom - dp(8f) }) }?.second
+    }
+    private fun placeIn(root: android.view.accessibility.AccessibilityNodeInfo?, ref: String) = targetIn(root, goT ?: refTarget(ref))
     private fun chip(text: String, onTap: () -> Unit) {
         val c = goChip ?: android.widget.TextView(this).also { v ->
             v.textSize = 17f; v.setTextColor(0xFF2B2A28.toInt()); v.setPadding(dp(18f), dp(10f), dp(18f), dp(10f))
@@ -656,7 +675,31 @@ class ShutterService : AccessibilityService() {
         prevSnap = cur
     }
     private fun placeRe(ref: String) = Regex("(^|\\n)\\s*\\**" + Regex.escape(ref) + "\\s*\\**\\s*[\u2022\u00b7]", RegexOption.IGNORE_CASE)
-    private fun remembered(ref: String): Float? { val re = placeRe(ref); return memLines.entries.lastOrNull { re.containsMatchIn(it.key) }?.value }
+    private fun remembered(ref: String): Float? { val t = goT ?: refTarget(ref); return memLines.entries.lastOrNull { t.hit(it.key) }?.value }
+    /* one steady drag of a known distance, held still before lifting so the page doesn't fling on (used to settle
+       exactly on a place the page carried past) */
+    private fun glideBy(dy: Float, cb: () -> Unit) {
+        val sc = scroller(rootInActiveWindow) ?: run { cb(); return }
+        val r = android.graphics.Rect(); sc.getBoundsInScreen(r)
+        val step = dy.coerceIn(-r.height() * 0.7f, r.height() * 0.7f)
+        if (kotlin.math.abs(step) < dp(6f)) { cb(); return }
+        val x = laneX(r); val y0 = if (step > 0) r.top + r.height() * 0.2f else r.bottom - r.height() * 0.2f
+        val p = android.graphics.Path().apply { moveTo(x, y0); lineTo(x, y0 + step) }
+        val ms = (kotlin.math.abs(step) / (resources.displayMetrics.density * 1.4f)).toLong().coerceIn(220, 900)
+        val s1 = android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, ms, true)
+        dispatch(s1) { ok ->
+            if (!ok) { cb(); return@dispatch }
+            val p2 = android.graphics.Path().apply { moveTo(x, y0 + step); lineTo(x, y0 + step + 0.5f) }
+            dispatch(s1.continueStroke(p2, 0, 140, false)) { main.postDelayed({ rememberNow(); val rest = dy - step; if (kotlin.math.abs(rest) > dp(6f)) glideBy(rest, cb) else cb() }, 120) }
+        }
+    }
+    /** the place was seen and is now off screen: bring it to a quarter of the way down, in one steady glide */
+    private fun settleOn(cb: () -> Unit) {
+        val at = remembered(goRef) ?: run { cb(); return }
+        val sr = android.graphics.Rect(); scroller(rootInActiveWindow)?.getBoundsInScreen(sr)
+        val y = at - pageOff; val want = sr.top + sr.height() * 0.25f
+        glideBy(want - y, cb)
+    }
 
     // ---------------------------------------------------------------------------------------------------------------
     // Moving smoothly (owner, 2026-12-25, R419: "can it move smooth?"): one virtual finger slides the page at an even
@@ -679,10 +722,10 @@ class ShutterService : AccessibilityService() {
     private fun flick(back: Boolean, cb: (Boolean) -> Unit) {
         val sc = scroller(rootInActiveWindow) ?: run { cb(false); return }
         val r = android.graphics.Rect(); sc.getBoundsInScreen(r)
-        val x = laneX(r); val len = r.height() * 0.3f
+        val x = laneX(r); val len = r.height() * 0.24f
         val y0 = if (back) r.top + r.height() * 0.35f else r.bottom - r.height() * 0.35f
         val path = android.graphics.Path().apply { moveTo(x, y0); lineTo(x, if (back) y0 + len else y0 - len) }
-        dispatch(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 90, false), cb)
+        dispatch(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 120, false), cb)
     }
     private fun stopPage(cb: () -> Unit) {
         val sc = scroller(rootInActiveWindow) ?: run { cb(); return }
@@ -707,6 +750,7 @@ class ShutterService : AccessibilityService() {
                 if (goStop) return
                 rememberNow()
                 if (found()) { stopPage { done(true) }; return }
+                if (remembered(goRef) != null && goT != null) { stopPage { settleOn { done(found()) } }; return }
                 val sig = screenSig(rootInActiveWindow)
                 still = if (sig == last) still + 1 else 0; last = sig; polls++
                 if (still >= 3 || polls > 80) {
@@ -719,8 +763,12 @@ class ShutterService : AccessibilityService() {
         }
     }
 
-    fun goTo(ref: String) {
-        clearMarks(); dropChip(); dropLight(); goStop = false; goSteps = 0; goRef = ref
+    fun goTo(ref: String) = goFind(refTarget(ref))
+    fun goWords(q: String): Boolean { val t = wordsTarget(q) ?: return false; goFind(t); return true }
+    private fun goFind(t: Target) {
+        val ref = t.label
+        clearMarks(); dropChip(); dropLight(); goStop = false; goSteps = 0; goRef = ref; goT = t
+        chip("Going to $ref \u00b7 tap to stop") { goStop = true; dropChip() }
         main.postDelayed({
             val root = rootInActiveWindow ?: return@postDelayed
             rememberNow()
@@ -728,12 +776,19 @@ class ShutterService : AccessibilityService() {
             val now = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(root, now)
             goAnchor = now.lastOrNull { it.first.length > 24 }?.first
             if (placeIn(root, ref) != null) { arrive(); return@postDelayed }
+            // already passed and remembered: one steady glide straight there
+            if (remembered(ref) != null) { settleOn { if (placeIn(rootInActiveWindow, ref) != null) arrive() else seekOn(ref, root) }; return@postDelayed }
+            seekOn(ref, root)
+        }, 300)
+    }
+    private fun seekOn(ref: String, root0: android.view.accessibility.AccessibilityNodeInfo?) {
+        run { val root = rootInActiveWindow ?: root0
             chip("Finding $ref \u00b7 tap to stop") { goStop = true; dropChip() }
             // a remembered place below the screen means the way is down; otherwise up
             val sr = android.graphics.Rect(); scroller(root)?.getBoundsInScreen(sr)
             val below = remembered(ref)?.let { it - pageOff > sr.bottom } ?: false
             seek(!below, { placeIn(rootInActiveWindow, ref) != null }) { got -> if (got) arrive() else chip("$ref not found \u00b7 Back") { goBack() } }
-        }, 300)
+        }
     }
     private var homeOff = 0f
     private fun screenSig(root: android.view.accessibility.AccessibilityNodeInfo?): String {
@@ -741,10 +796,14 @@ class ShutterService : AccessibilityService() {
         return all.joinToString("|") { it.first.take(24) }.hashCode().toString()
     }
     private fun arrive() {
-        placeIn(rootInActiveWindow, goRef)?.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
+        val n = placeIn(rootInActiveWindow, goRef)
+        if (n == null && remembered(goRef) != null && !arrivedOnce) { arrivedOnce = true; settleOn { arrive() }; return }
+        arrivedOnce = false
+        n?.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
         main.postDelayed({ rememberNow(); lightPlace(goRef) }, 160)
         chip("Back to where you were") { goBack() }
     }
+    private var arrivedOnce = false
     private var placeLight: View? = null
     private fun dropLight() { placeLight?.let { runCatching { wm.removeView(it) } }; placeLight = null }
     private fun lightPlace(ref: String) {
@@ -752,12 +811,13 @@ class ShutterService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
         val n = placeIn(root, ref) ?: return
         val t = n.text?.toString() ?: ""
-        val i = t.indexOf(ref).takeIf { it >= 0 }
+        val sp = (goT ?: refTarget(ref)).spot(t)
+        val i = sp?.first
         var r: android.graphics.RectF? = null
         if (i != null) {
             val args = android.os.Bundle().apply {
                 putInt(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, i)
-                putInt(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, ref.length) }
+                putInt(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, sp!!.last - sp.first + 1) }
             if (runCatching { n.refreshWithExtraData(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, args) }.getOrDefault(false)) {
                 @Suppress("DEPRECATION")
                 runCatching { n.extras.getParcelableArray(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY) }.getOrNull()?.forEach { b ->
