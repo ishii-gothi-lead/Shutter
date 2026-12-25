@@ -176,10 +176,92 @@ class ShutterService : AccessibilityService() {
         }
         val v = ShutterButton(this)
         wire(v, l)
-        runCatching { wm.addView(v, l) }.onSuccess { button = v; lp = l }
+        runCatching { wm.addView(v, l) }.onSuccess { button = v; lp = l
+            if (p.getBoolean("docked", false)) dock(v, l, p.getBoolean("dockRight", true)) }
     }
 
-    fun hide() { button?.let { runCatching { wm.removeView(it) } }; button = null }
+    fun hide() { closePanel(); dockView?.let { runCatching { wm.removeView(it) } }; dockView = null; button?.let { runCatching { wm.removeView(it) } }; button = null }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // The Dock (owner, 2026-12-25: "these should be in / on the Dock"; preview R379): drag Shutter to either edge and its
+    // Dock rises to meet it, an even tint with a white rim, as ViePort's. Resting there, Shutter fades; a touch brings it
+    // back. Tap it while docked and Shutter's settings slide out beside it. Drag it away and it is just the button again.
+    private var docked = false
+    private var dockRight = true
+    private var dockView: View? = null
+    private val rest = Runnable { if (docked) button?.animate()?.alpha(0.45f)?.setDuration(600)?.start() }
+    private fun wakeDocked(v: View) { if (!docked) return; main.removeCallbacks(rest); v.animate().alpha(1f).setDuration(200).start() }
+    private fun dock(v: View, l: WindowManager.LayoutParams, right: Boolean) {
+        val w = resources.displayMetrics.widthPixels
+        docked = true; dockRight = right
+        getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putBoolean("docked", true).putBoolean("dockRight", right).apply()
+        l.x = if (right) w - l.width - dp(6f) else dp(6f)
+        dockView?.let { runCatching { wm.removeView(it) } }
+        val d = View(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0x38E8743B); setStroke(dp(2f), 0xFFFFFFFF.toInt())
+                val c = dp(26f).toFloat()
+                cornerRadii = if (right) floatArrayOf(c, c, 0f, 0f, 0f, 0f, c, c) else floatArrayOf(0f, 0f, c, c, c, c, 0f, 0f) }
+            elevation = dp(4f).toFloat(); alpha = 0f }
+        val dl = WindowManager.LayoutParams(dp(72f), dp(118f), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = if (right) w - dp(72f) else 0; y = l.y + l.height / 2 - dp(59f); title = "Shutter Dock" }
+        // the Dock under the button: lay the Dock first, then the button again on top
+        runCatching { wm.removeView(v) }
+        if (runCatching { wm.addView(d, dl) }.isSuccess) { dockView = d; d.animate().alpha(1f).setDuration(420).start() }
+        runCatching { wm.addView(v, l) }
+        main.removeCallbacks(rest); main.postDelayed(rest, 1800)
+    }
+    private fun undock(v: View) {
+        docked = false; closePanel(); main.removeCallbacks(rest)
+        getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putBoolean("docked", false).apply()
+        dockView?.let { d -> d.animate().alpha(0f).setDuration(300).withEndAction { runCatching { wm.removeView(d) } }.start() }; dockView = null
+        v.animate().alpha(1f).setDuration(200).start()
+    }
+
+    private var panel: View? = null
+    private fun closePanel() { panel?.let { p -> p.animate().alpha(0f).translationX(if (dockRight) dp(24f).toFloat() else -dp(24f).toFloat()).setDuration(300).withEndAction { runCatching { wm.removeView(p) } }.start() }; panel = null
+        if (docked) { main.removeCallbacks(rest); main.postDelayed(rest, 1800) } }
+    private fun togglePanel(l: WindowManager.LayoutParams) {
+        if (panel != null) { closePanel(); return }
+        main.removeCallbacks(rest)
+        val prefs = getSharedPreferences("shutter", Context.MODE_PRIVATE)
+        val d = resources.displayMetrics.density
+        val col = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(18f), dp(14f), dp(18f), dp(12f))
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = dp(20f).toFloat() }
+            elevation = dp(10f).toFloat()
+        }
+        col.addView(android.widget.TextView(this).apply { text = "Shutter"; textSize = 20f; setTextColor(0xFF2B2622.toInt()); paint.isFakeBoldText = true; setPadding(0, 0, 0, dp(6f)) })
+        fun chips(label: String, items: List<Pair<String, () -> Boolean>>, pick: (Int) -> Unit) {
+            col.addView(android.widget.TextView(this).apply { text = label; textSize = 15f; setTextColor(0xFF5E5850.toInt()); setPadding(0, dp(10f), 0, dp(6f)) })
+            val r = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+            val vs = items.map { (t, _) -> android.widget.TextView(this).apply { text = t; textSize = 15f; setPadding(dp(13f), dp(7f), dp(13f), dp(7f)) } }
+            fun paint() = vs.forEachIndexed { i, tv -> val on = items[i].second()
+                tv.setTextColor(if (on) 0xFF2B2622.toInt() else 0xFF8A8178.toInt())
+                tv.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(12f).toFloat(); setColor(if (on) 0xFFF1E6D4.toInt() else 0xFFFFFFFF.toInt()); setStroke(dp(1f), if (on) 0xFF8C6E4B.toInt() else 0xFFE3DBD0.toInt()) } }
+            vs.forEachIndexed { i, tv -> tv.setOnClickListener { pick(i); paint() }
+                r.addView(tv, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8f) }) }
+            paint(); col.addView(r)
+        }
+        chips("Keys above the keyboard", listOf("On" to { prefs.getBoolean("keys", true) }, "Off" to { !prefs.getBoolean("keys", true) })) { prefs.edit().putBoolean("keys", it == 0).apply(); refreshKeys() }
+        chips("Keys: side and size", listOf("Left" to { prefs.getString("keySide2", "left") != "right" }, "Right" to { prefs.getString("keySide2", "left") == "right" },
+            "36" to { prefs.getInt("keySize2", 40) == 36 }, "40" to { prefs.getInt("keySize2", 40) == 40 }, "48" to { prefs.getInt("keySize2", 40) == 48 })) {
+            if (it < 2) prefs.edit().putString("keySide2", if (it == 0) "left" else "right").apply() else prefs.edit().putInt("keySize2", listOf(36, 40, 48)[it - 2]).apply(); refreshKeys() }
+        chips("Place numbers you can tap", listOf("On" to { prefs.getBoolean("marks", true) }, "Off" to { !prefs.getBoolean("marks", true) })) { prefs.edit().putBoolean("marks", it == 0).apply(); if (it == 1) clearMarks() }
+        chips("Remember pages", listOf("On" to { prefs.getBoolean("remember", true) }, "Off" to { !prefs.getBoolean("remember", true) })) { prefs.edit().putBoolean("remember", it == 0).apply(); if (it == 1) forgetPage() }
+        chips("RimNote in pictures", listOf("Stays in" to { prefs.getBoolean("rimIn", true) }, "Steps out" to { !prefs.getBoolean("rimIn", true) })) { prefs.edit().putBoolean("rimIn", it == 0).apply() }
+        val w = resources.displayMetrics.widthPixels; val h = resources.displayMetrics.heightPixels
+        val pw = dp(320f)
+        val pl = WindowManager.LayoutParams(pw, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START
+                x = if (dockRight) w - pw - dp(84f) else dp(84f); y = (l.y - dp(140f)).coerceIn(dp(40f), (h - dp(520f)).coerceAtLeast(dp(40f))); title = "Shutter settings" }
+        col.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { closePanel(); true } else false }
+        col.alpha = 0f; col.translationX = if (dockRight) dp(24f).toFloat() else -dp(24f).toFloat()
+        if (runCatching { wm.addView(col, pl) }.isSuccess) { panel = col; col.animate().alpha(1f).translationX(0f).setDuration(380).start() }
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun wire(v: View, l: WindowManager.LayoutParams) {
@@ -188,7 +270,7 @@ class ShutterService : AccessibilityService() {
         val hold = Runnable { if (tucked) return@Runnable; held = true; v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); tuck(v, l) }
         v.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = l.x; oy = l.y; moved = false; held = false; v.isPressed = true
+                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = l.x; oy = l.y; moved = false; held = false; v.isPressed = true; wakeDocked(v)
                     main.postDelayed(hold, 700) }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - sx; val dy = e.rawY - sy
@@ -204,8 +286,10 @@ class ShutterService : AccessibilityService() {
                         if (moved) { keptX = e.rawX.toInt() - dp(30f); l.y = e.rawY.toInt() - dp(30f) }
                         untuck(v, l)
                         getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putInt("x", l.x).putInt("y", l.y).apply() }
-                    else if (act == Release.SAVE) getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putInt("x", l.x).putInt("y", l.y).apply()
-                    else if (act == Release.SHOOT) shoot(v)
+                    else if (act == Release.SAVE) { getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putInt("x", l.x).putInt("y", l.y).apply()
+                        val w = resources.displayMetrics.widthPixels
+                        if (l.x <= dp(28f) || l.x + l.width >= w - dp(28f)) dock(v, l, l.x + l.width / 2 > w / 2) else if (docked) undock(v) }
+                    else if (act == Release.SHOOT) { if (docked) togglePanel(l) else shoot(v) }
                 }
             }
             true
@@ -339,42 +423,51 @@ class ShutterService : AccessibilityService() {
         val br = android.graphics.Rect(); button?.let { b -> val loc = IntArray(2); b.getLocationOnScreen(loc); br.set(loc[0], loc[1], loc[0] + b.width, loc[1] + b.height) }
         return listOf(0.5f, 0.3f, 0.7f).map { r.left + r.width() * it }.firstOrNull { x -> x < br.left - dp(12f) || x > br.right + dp(12f) } ?: (r.left + r.width() * 0.5f)
     }
-    /** one stroke from y0 to y1 in [n] continued stretches; after each, [check] may stop it; then a still hold, and lift */
-    private fun stroke(x: Float, y0: Float, y1: Float, n: Int, speed: Float, check: () -> Boolean, end: (stopped: Boolean, ok: Boolean) -> Unit) {
-        val seg = (y1 - y0) / n
-        val dur = (kotlin.math.abs(seg) / speed).toLong().coerceAtLeast(16L)
-        var prev: android.accessibilityservice.GestureDescription.StrokeDescription? = null
-        var y = y0; var i = 0
-        fun next() {
-            val ya = y; val yb = y + seg
-            val path = android.graphics.Path().apply { moveTo(x, ya); lineTo(x, yb) }
-            val sd = prev?.continueStroke(path, 0, dur, true) ?: android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, dur, true)
-            prev = sd; y = yb; i++
-            dispatch(sd) { ok ->
-                if (!ok) { end(false, false); return@dispatch }
-                val stop = goStop || check()
-                if (stop || i >= n) {
-                    val hold = android.graphics.Path().apply { moveTo(x, yb); lineTo(x, yb + 0.5f) }
-                    dispatch(sd.continueStroke(hold, 0, 40, false)) { end(stop, true) }
-                } else next()
-            }
-        }
-        next()
-    }
-    /** a glide of a known distance: positive = the page moves down (back up the page), negative = on down the page */
-    private fun glideBy(dist: Float, done: (Boolean) -> Unit) {
-        val sc = scroller(rootInActiveWindow) ?: run { done(false); return }
+    /* Moving like a person flicks a page (owner, 2026-12-25: "the movement is not smooth, still jerky"): one quick flick,
+       and the app's own momentum carries the page and slows it, as smooth as the app can scroll. Shutter watches the
+       lines go by and, the moment the place is in view, lays a still finger down to stop the page (moving it a little
+       first, so the touch is never taken for a tap). */
+    private fun flick(back: Boolean, cb: (Boolean) -> Unit) {
+        val sc = scroller(rootInActiveWindow) ?: run { cb(false); return }
         val r = android.graphics.Rect(); sc.getBoundsInScreen(r)
-        val x = laneX(r); val h = r.height() * 0.76f
-        val speed = r.height() * 3.2f / 1000f
-        var left = dist
-        fun go() {
-            if (goStop || kotlin.math.abs(left) < dp(6f)) { done(true); return }
-            val len = left.coerceIn(-h, h)
-            val y0 = if (len > 0) r.top + r.height() * 0.12f else r.bottom - r.height() * 0.12f
-            stroke(x, y0, y0 + len, 3, speed, { rememberNow(); false }) { _, ok -> if (!ok) { done(false); return@stroke }; left -= len; go() }
+        val x = laneX(r); val len = r.height() * 0.3f
+        val y0 = if (back) r.top + r.height() * 0.35f else r.bottom - r.height() * 0.35f
+        val path = android.graphics.Path().apply { moveTo(x, y0); lineTo(x, if (back) y0 + len else y0 - len) }
+        dispatch(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 90, false), cb)
+    }
+    private fun stopPage(cb: () -> Unit) {
+        val sc = scroller(rootInActiveWindow) ?: run { cb(); return }
+        val r = android.graphics.Rect(); sc.getBoundsInScreen(r)
+        val x = laneX(r); val y = r.top + r.height() * 0.5f
+        val p1 = android.graphics.Path().apply { moveTo(x, y); lineTo(x, y + dp(22f)) }
+        val s1 = android.accessibilityservice.GestureDescription.StrokeDescription(p1, 0, 70, true)
+        dispatch(s1) { ok ->
+            if (!ok) { cb(); return@dispatch }
+            val p2 = android.graphics.Path().apply { moveTo(x, y + dp(22f)); lineTo(x, y + dp(22f) + 0.5f) }
+            dispatch(s1.continueStroke(p2, 0, 60, false)) { cb() }
         }
-        go()
+    }
+    /** flick and watch until [found]; flicks again as the page slows; stops at the end of the page */
+    private fun seek(back: Boolean, found: () -> Boolean, done: (Boolean) -> Unit) {
+        if (goStop) return
+        val start = screenSig(rootInActiveWindow)
+        flick(back) { ok ->
+            if (!ok) { done(false); return@flick }
+            var last = ""; var still = 0; var polls = 0
+            fun look() {
+                if (goStop) return
+                rememberNow()
+                if (found()) { stopPage { done(true) }; return }
+                val sig = screenSig(rootInActiveWindow)
+                still = if (sig == last) still + 1 else 0; last = sig; polls++
+                if (still >= 3 || polls > 80) {
+                    if (sig == start || ++goSteps > 60) { done(false); return }   // the page's end: nothing more to see
+                    seek(back, found, done); return
+                }
+                main.postDelayed({ look() }, 40)
+            }
+            main.postDelayed({ look() }, 40)
+        }
     }
 
     fun goTo(ref: String) {
@@ -387,36 +480,16 @@ class ShutterService : AccessibilityService() {
             goAnchor = now.lastOrNull { it.first.length > 24 }?.first
             if (placeIn(root, ref) != null) { arrive(); return@postDelayed }
             chip("Finding $ref \u00b7 tap to stop") { goStop = true; dropChip() }
-            val known = remembered(ref)
-            val sc = scroller(root)
-            if (known != null && sc != null) {
-                val r = android.graphics.Rect(); sc.getBoundsInScreen(r)
-                val want = r.top + r.height() * 0.28f
-                glideBy(want - (known - pageOff)) { if (placeIn(rootInActiveWindow, ref) != null) arrive() else rollUp() }
-            } else rollUp()
+            // a remembered place below the screen means the way is down; otherwise up
+            val sr = android.graphics.Rect(); scroller(root)?.getBoundsInScreen(sr)
+            val below = remembered(ref)?.let { it - pageOff > sr.bottom } ?: false
+            seek(!below, { placeIn(rootInActiveWindow, ref) != null }) { got -> if (got) arrive() else chip("$ref not found \u00b7 Back") { goBack() } }
         }, 300)
     }
     private var homeOff = 0f
-    private var stillCount = 0
     private fun screenSig(root: android.view.accessibility.AccessibilityNodeInfo?): String {
         val all = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(root, all)
         return all.joinToString("|") { it.first.take(24) }.hashCode().toString()
-    }
-    /** not yet seen: roll up the page smoothly, looking as it goes */
-    private fun rollUp() {
-        if (goStop) return
-        val sc = scroller(rootInActiveWindow) ?: run { chip("$goRef not found \u00b7 Back") { goBack() }; return }
-        val r = android.graphics.Rect(); sc.getBoundsInScreen(r)
-        val x = laneX(r); val speed = r.height() * 2.4f / 1000f
-        val before = screenSig(rootInActiveWindow)
-        stroke(x, r.top + r.height() * 0.1f, r.top + r.height() * 0.9f, 5, speed, { rememberNow(); placeIn(rootInActiveWindow, goRef) != null }) { stopped, ok ->
-            if (stopped && !goStop) { arrive(); return@stroke }
-            if (goStop) return@stroke
-            val after = screenSig(rootInActiveWindow)
-            stillCount = if (!ok || after == before) stillCount + 1 else 0
-            if (stillCount >= 2 || ++goSteps > 400) { chip("$goRef not found \u00b7 Back") { goBack() }; return@stroke }
-            rollUp()
-        }
     }
     private fun arrive() {
         placeIn(rootInActiveWindow, goRef)?.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
@@ -456,18 +529,16 @@ class ShutterService : AccessibilityService() {
         main.postDelayed({ placeLight?.animate()?.alpha(0f)?.setDuration(600)?.withEndAction { dropLight() }?.start() }, 6000)
     }
     private fun goBack() {
-        goStop = false; dropLight(); stillCount = 0
+        goStop = false; dropLight(); goSteps = 0
         chip("Back to where you were \u00b7 tap to stop") { goStop = true; dropChip() }
         rememberNow()
         val anchor = goAnchor
         fun home(): Boolean { val all = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(rootInActiveWindow, all); return anchor != null && all.any { it.first == anchor } }
-        // one glide of the distance travelled, then a short roll on if the spot isn't in view yet
-        glideBy(pageOff - homeOff) { _ ->
-            if (home() || goStop) { dropChip(); return@glideBy }
-            var tries = 0
-            fun on() { glideBy(-(scroller(rootInActiveWindow)?.let { val r = android.graphics.Rect(); it.getBoundsInScreen(r); r.height() * 0.5f } ?: 300f)) { if (home() || ++tries > 8 || goStop) dropChip() else on() } }
-            on()
-        }
+        if (home()) { dropChip(); return }
+        seek(pageOff > homeOff, { home() }) { got ->
+            if (got) rootInActiveWindow?.let { r -> val all = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(r, all)
+                all.lastOrNull { it.first == anchor }?.second?.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id) }
+            dropChip() }
     }
 
     // ---------------------------------------------------------------------------------------------------------------

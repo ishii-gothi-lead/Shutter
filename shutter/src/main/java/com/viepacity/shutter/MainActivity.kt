@@ -30,34 +30,11 @@ class MainActivity : Activity() {
         col.addView(status)
         go = Button(this).apply { textSize = 19f; isAllCaps = false }
         col.addView(go)
-        // keys above the keyboard (owner, 2026-12-22): on or off, which side, which size
-        val p = getSharedPreferences("shutter", MODE_PRIVATE)
-        col.addView(TextView(this).apply { text = "Keys above the keyboard"; textSize = 21f; setTextColor(0xFF2B2A28.toInt()); paint.isFakeBoldText = true
-            setPadding(0, (34 * d).toInt(), 0, (8 * d).toInt()) })
-        fun row(items: List<Pair<String, () -> Boolean>>, pick: (Int) -> Unit) {
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val bs = items.map { (t, _) -> Button(this).apply { text = t; textSize = 18f; isAllCaps = false } }
-            fun paint() = bs.forEachIndexed { i, b -> b.alpha = if (items[i].second()) 1f else 0.55f; b.text = (if (items[i].second()) "\u2713 " else "") + items[i].first }
-            bs.forEachIndexed { i, b -> b.setOnClickListener { pick(i); paint(); ShutterService.instance?.refreshKeys() }; r.addView(b) }
-            paint(); col.addView(r)
-        }
-        row(listOf("On" to { p.getBoolean("keys", true) }, "Off" to { !p.getBoolean("keys", true) })) { p.edit().putBoolean("keys", it == 0).apply() }
-        row(listOf("Left" to { p.getString("keySide2", "left") != "right" }, "Right" to { p.getString("keySide2", "left") == "right" })) { p.edit().putString("keySide2", if (it == 0) "left" else "right").apply() }
-        row(listOf(36, 40, 48).map { n -> "Size $n" to { p.getInt("keySize2", 40) == n } }) { p.edit().putInt("keySize2", listOf(36, 40, 48)[it]).apply() }
-        // place numbers you can tap (owner, 2026-12-24)
-        col.addView(TextView(this).apply { text = "Place numbers you can tap"; textSize = 21f; setTextColor(0xFF2B2A28.toInt()); paint.isFakeBoldText = true
+        // Shutter's settings live on its Dock (owner, 2026-12-25)
+        col.addView(TextView(this).apply { text = "Settings"; textSize = 21f; setTextColor(0xFF2B2A28.toInt()); paint.isFakeBoldText = true
             setPadding(0, (34 * d).toInt(), 0, (4 * d).toInt()) })
-        col.addView(TextView(this).apply { text = "When a number such as R278 points back to a place, it gets a soft yellow highlight in any app. Tap it to go there; Back returns you."
-            textSize = 17f; setTextColor(0xFF5E5850.toInt()); setPadding(0, 0, 0, (8 * d).toInt()) })
-        row(listOf("On" to { p.getBoolean("marks", true) }, "Off" to { !p.getBoolean("marks", true) })) { p.edit().putBoolean("marks", it == 0).apply(); if (it == 1) ShutterService.instance?.clearMarks() }
-        col.addView(TextView(this).apply { text = "Remember pages"; textSize = 21f; setTextColor(0xFF2B2A28.toInt()); paint.isFakeBoldText = true
-            setPadding(0, (34 * d).toInt(), 0, (4 * d).toInt()) })
-        col.addView(TextView(this).apply { text = "Shutter remembers the lines it has seen on the page in front, so going to a place is one smooth glide. Kept in memory only, never saved or sent, forgotten when you leave the app. Password fields and private screens are never read."
-            textSize = 17f; setTextColor(0xFF5E5850.toInt()); setPadding(0, 0, 0, (8 * d).toInt()) })
-        row(listOf("On" to { p.getBoolean("remember", true) }, "Off" to { !p.getBoolean("remember", true) })) { p.edit().putBoolean("remember", it == 0).apply(); if (it == 1) ShutterService.instance?.forgetPage() }
-        col.addView(TextView(this).apply { text = "RimNote in pictures"; textSize = 21f; setTextColor(0xFF2B2A28.toInt()); paint.isFakeBoldText = true
-            setPadding(0, (34 * d).toInt(), 0, (8 * d).toInt()) })
-        row(listOf("Stays in" to { p.getBoolean("rimIn", true) }, "Steps out" to { !p.getBoolean("rimIn", true) })) { p.edit().putBoolean("rimIn", it == 0).apply() }
+        col.addView(TextView(this).apply { text = "Shutter's settings live on its Dock. Drag the button to either edge of the screen: the Dock rises to meet it. Tap Shutter while it rests there and its settings slide out beside it."
+            textSize = 17f; setTextColor(0xFF5E5850.toInt()); setLineSpacing(0f, 1.2f) })
         setContentView(col)
     }
 
