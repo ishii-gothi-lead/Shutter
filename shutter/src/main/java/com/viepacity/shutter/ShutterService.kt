@@ -228,11 +228,22 @@ class ShutterService : AccessibilityService() {
     private var lastCall = 0L
     private fun dropGhost() { ghostV?.let { if (it.parent != null) runCatching { wm.removeView(it) } }; ghostV = null; ghostLp = null }
     // the mode dot: as small as RimNote's page dots, in the top corner above everything; orange = RimNote, blue = ViePacity
+    private val lookIn = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: android.content.Intent) {
+            val p = getSharedPreferences("shutter", Context.MODE_PRIVATE)
+            if (!i.getBooleanExtra("pair", true)) { p.edit().remove("pairA").remove("pairB").apply() }
+            else p.edit().putInt("pairA", i.getIntExtra("a", 0xFFB5E3D8.toInt())).putInt("pairB", i.getIntExtra("b", 0xFF4A3327.toInt())).apply()
+            (button as? ShutterButton)?.let { b -> b.pairA = p.getInt("pairA", 0xFFB5E3D8.toInt()); b.pairB = p.getInt("pairB", 0xFF4A3327.toInt()); b.invalidate() } } }
+    private var lookListening = false
     /** Shutter's look follows the mode: ViePort's tile for ViePacity, cream with the orange ring for RimNote (a soft cross-fade) */
     private fun lookForMode(fade: Boolean) {
         val b = button as? ShutterButton ?: return
+        if (!lookListening) { lookListening = true; runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(lookIn, android.content.IntentFilter("com.viepacity.shutter.LOOK"), Context.RECEIVER_EXPORTED)
+            else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(lookIn, android.content.IntentFilter("com.viepacity.shutter.LOOK")) } }
+        getSharedPreferences("shutter", Context.MODE_PRIVATE).let { b.pairA = it.getInt("pairA", 0xFFB5E3D8.toInt()); b.pairB = it.getInt("pairB", 0xFF4A3327.toInt()) }
         val vie = getSharedPreferences("shutter", Context.MODE_PRIVATE).getString("mode", "rimnote") == "viepacity"
-        if (b.vie == vie) return
+        if (b.vie == vie) { b.invalidate(); return }
         if (!fade) { b.vie = vie; b.invalidate(); return }
         val keep = b.alpha
         b.animate().alpha(0f).setDuration(220).withEndAction { b.vie = vie; b.invalidate(); b.animate().alpha(keep).setDuration(320).start() }.start()
@@ -1013,16 +1024,32 @@ class ShutterButton(c: Context) : View(c) {
     init { setLayerType(LAYER_TYPE_SOFTWARE, null); contentDescription = "Take a screenshot" }
     var tucked = false
     var tabLeft = false
-    // ViePacity chosen on the Dock (owner, 2026-12-25: "it should be the shutter of ViePacity"): ViePacity's own camera,
-    // as ViePort shows it when it is the camera: the blue tile with the camera drawn in white line, a soft shadow
+    // ViePacity chosen on the Dock (owner, 2026-12-25, photo of ViePacity's shutter): ViePacity's camera exactly as ViePort
+    // draws it in its colour pair: the darker colour fills the tile, the lighter one fills the corner-to-corner half above,
+    // and the camera is drawn in the darker colour, outlined in the lighter one. ViePacity tells Shutter its pair
+    // (com.viepacity.shutter.LOOK); until it does, Robin & Walnut, the owner's pair.
     var vie = false
-    private val cam by lazy { context.getDrawable(R.drawable.vie_camera)?.mutate()?.apply { setTint(0xFFFFFFFF.toInt()) } }
-    private val tile = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0EA5E9.toInt(); setShadowLayer(4f * d, 0f, 1.5f * d, 0x59000000) }
+    var pairA = 0xFFB5E3D8.toInt(); var pairB = 0xFF4A3327.toInt()
+    private val fillP = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shadowP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); setShadowLayer(4f * d, 0f, 1.5f * d, 0x59000000) }
+    private val strokeP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
+    private fun lum(c: Int) = 0.299 * android.graphics.Color.red(c) + 0.587 * android.graphics.Color.green(c) + 0.114 * android.graphics.Color.blue(c)
     override fun onDraw(cv: Canvas) {
-        if (vie && !tucked) { val m = 5f * d; val rr = (width - 2 * m) * 0.25f
-            tile.color = if (isPressed) 0xFF0B8FCB.toInt() else 0xFF0EA5E9.toInt()
-            cv.drawRoundRect(m, m, width - m, height - m, rr, rr, tile)
-            val c = (width - 2 * m) * 0.27f; cam?.let { it.setBounds((width / 2f - c).toInt(), (height / 2f - c).toInt(), (width / 2f + c).toInt(), (height / 2f + c).toInt()); it.draw(cv) }
+        if (vie && !tucked) { val m = 5f * d; val s0 = width - 2 * m; val rr = s0 * 0.25f
+            val box = android.graphics.RectF(m, m, width - m, height - m)
+            cv.drawRoundRect(box, rr, rr, shadowP)
+            cv.save(); cv.clipPath(android.graphics.Path().apply { addRoundRect(box, rr, rr, android.graphics.Path.Direction.CW) })
+            fillP.color = pairB; cv.drawRect(box, fillP)
+            fillP.color = pairA; cv.drawPath(android.graphics.Path().apply { moveTo(box.left, box.top); lineTo(box.right, box.top); lineTo(box.left, box.bottom); close() }, fillP)
+            if (isPressed) { fillP.color = 0x22000000; cv.drawRect(box, fillP) }
+            cv.restore()
+            val dark = if (lum(pairA) < lum(pairB)) pairA else pairB; val light = if (dark == pairA) pairB else pairA
+            val u = s0 / 56f; val cx = width / 2f; val cy = height / 2f
+            val tl = android.graphics.PointF(cx - 13 * u, cy - 8.5f * u)
+            val body = android.graphics.RectF(tl.x, tl.y, tl.x + 26 * u, tl.y + 19 * u)
+            val top = android.graphics.Path().apply { moveTo(tl.x + 7 * u, tl.y); lineTo(tl.x + 9.5f * u, tl.y - 4 * u); lineTo(tl.x + 16.5f * u, tl.y - 4 * u); lineTo(tl.x + 19 * u, tl.y) }
+            for ((c, w) in listOf(light to 7f, dark to 3f)) { strokeP.color = c; strokeP.strokeWidth = w * u
+                cv.drawRoundRect(body, 4 * u, 4 * u, strokeP); cv.drawPath(top, strokeP); cv.drawCircle(tl.x + 13 * u, tl.y + 9.5f * u, 5.5f * u, strokeP) }
             return }
         if (tucked) { val tw = 20f * d; val r = if (tabLeft) android.graphics.RectF(2f * d, 8f * d, tw, height - 8f * d) else android.graphics.RectF(width - tw, 8f * d, width - 2f * d, height - 8f * d)
             cv.drawRoundRect(r, 7f * d, 7f * d, pad); cv.drawRoundRect(r, 7f * d, 7f * d, ring)
