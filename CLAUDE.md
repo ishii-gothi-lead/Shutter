@@ -5,7 +5,7 @@ the RimNote repo's shutter/ folder on 2026-12-25, history kept. Free and open fo
 
 - `main` = release: a push publishes the test build. `next` = build check only. Build-check on `next` first.
 - End every build update with: https://github.com/ishii-gothi-lead/Shutter/releases/download/shutter-build/Shutter-test.apk
-- Build numbers continue past the RimNote-repo builds: versionCode = run number + 100, so updates install over them.
+- Build numbers continue past the RimNote-repo builds: versionCode = run number + 200 (past the RimNote-repo and Shutter- builds), so updates install over them.
 - Screenshots are its first job, not negotiable. Keep it deceptively simple. No emoji; plain, refined words.
 - Overlay windows are small and sit only where needed; never a screen-covering window that taps pass through.
 - Works with RimNote (com.viepacity.rimnote) and ViePacity (com.viepacity.app): broadcasts com.viepacity.CAPTURE,
