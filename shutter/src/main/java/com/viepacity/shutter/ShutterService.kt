@@ -1013,14 +1013,16 @@ class ShutterButton(c: Context) : View(c) {
     init { setLayerType(LAYER_TYPE_SOFTWARE, null); contentDescription = "Take a screenshot" }
     var tucked = false
     var tabLeft = false
-    // ViePacity chosen on the Dock (owner, 2026-12-25): Shutter takes ViePort's look, the blue tile with its layers
+    // ViePacity chosen on the Dock (owner, 2026-12-25: "it should be the shutter of ViePacity"): ViePacity's own camera,
+    // as ViePort shows it when it is the camera: the blue tile with the camera drawn in white line, a soft shadow
     var vie = false
-    private val viePort by lazy { context.getDrawable(R.drawable.vieport) }
-    private val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); setShadowLayer(4f * d, 0f, 1.5f * d, 0x40000000) }
+    private val cam by lazy { context.getDrawable(R.drawable.vie_camera)?.mutate()?.apply { setTint(0xFFFFFFFF.toInt()) } }
+    private val tile = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0EA5E9.toInt(); setShadowLayer(4f * d, 0f, 1.5f * d, 0x59000000) }
     override fun onDraw(cv: Canvas) {
-        if (vie && !tucked) { val m = 5f * d; val rr = (width - 2 * m) * 0.23f
-            cv.drawRoundRect(m, m, width - m, height - m, rr, rr, shade)
-            viePort?.let { it.setBounds(m.toInt(), m.toInt(), (width - m).toInt(), (height - m).toInt()); it.alpha = if (isPressed) 210 else 255; it.draw(cv) }
+        if (vie && !tucked) { val m = 5f * d; val rr = (width - 2 * m) * 0.25f
+            tile.color = if (isPressed) 0xFF0B8FCB.toInt() else 0xFF0EA5E9.toInt()
+            cv.drawRoundRect(m, m, width - m, height - m, rr, rr, tile)
+            val c = (width - 2 * m) * 0.27f; cam?.let { it.setBounds((width / 2f - c).toInt(), (height / 2f - c).toInt(), (width / 2f + c).toInt(), (height / 2f + c).toInt()); it.draw(cv) }
             return }
         if (tucked) { val tw = 20f * d; val r = if (tabLeft) android.graphics.RectF(2f * d, 8f * d, tw, height - 8f * d) else android.graphics.RectF(width - tw, 8f * d, width - 2f * d, height - 8f * d)
             cv.drawRoundRect(r, 7f * d, 7f * d, pad); cv.drawRoundRect(r, 7f * d, 7f * d, ring)
