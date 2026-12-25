@@ -220,9 +220,12 @@ class ShutterService : AccessibilityService() {
         val g = ghostV ?: View(this).also { ghostV = it; it.alpha = 0f }
         g.background = android.graphics.drawable.GradientDrawable().apply { setColor(0x24E8743B); setStroke(dp(2f), 0xCCFFFFFF.toInt())
             val c = dp(26f).toFloat(); cornerRadii = if (right) floatArrayOf(c, c, 0f, 0f, 0f, 0f, c, c) else floatArrayOf(0f, 0f, c, c, c, c, 0f, 0f) }
-        if (g.parent == null) { if (runCatching { wm.addView(g, gl) }.isSuccess) { ghostLp = gl; g.animate().alpha(1f).setDuration(260).start() } }
+        if (g.parent == null) { if (runCatching { wm.addView(g, gl) }.isSuccess) { ghostLp = gl; g.animate().alpha(1f).setDuration(260).start()
+            // the Dock calls as Shutter comes near (owner, 2026-12-25: "over here!", like ViePacity), once per approach
+            if (System.currentTimeMillis() - lastCall > 2500) { lastCall = System.currentTimeMillis(); dockTone() } } }
         else runCatching { wm.updateViewLayout(g, gl) }
     }
+    private var lastCall = 0L
     private fun dropGhost() { ghostV?.let { if (it.parent != null) runCatching { wm.removeView(it) } }; ghostV = null; ghostLp = null }
     // the mode dot: as small as RimNote's page dots, in the top corner above everything; orange = RimNote, blue = ViePacity
     private var modeDot: View? = null
@@ -265,7 +268,6 @@ class ShutterService : AccessibilityService() {
         if (runCatching { wm.addView(d, dl) }.isSuccess) { dockView = d; d.animate().alpha(1f).setDuration(420).start() }
         runCatching { wm.addView(v, l) }
         main.removeCallbacks(rest); main.postDelayed(rest, 1800)
-        if (!quietDock) dockTone()
         quietDock = false
     }
     // the Dock's tone (owner's five, R431): plays as Shutter settles on its Dock; Off in the Dock's settings
@@ -418,6 +420,14 @@ class ShutterService : AccessibilityService() {
 
     /** Out of the picture, the tablet's own screenshot, then back. */
     private fun shoot(v: View) {
+        // ViePacity chosen on the Dock (owner, 2026-12-25: "the whole purpose"): ViePacity's own capture runs, so the
+        // picture and its details land on its board; Shutter steps out of the picture while it does
+        if (getSharedPreferences("shutter", Context.MODE_PRIVATE).getString("mode", "rimnote") == "viepacity" && installed("com.viepacity.app")) {
+            v.alpha = 0f; modeDot?.alpha = 0f; clearMarks()
+            main.postDelayed({ runCatching { sendBroadcast(android.content.Intent("com.viepacity.app.SHOOT").setPackage("com.viepacity.app")) } }, 120)
+            main.postDelayed({ v.animate().alpha(1f).setDuration(300).start(); modeDot?.alpha = 1f; markSoon(300) }, 2600)
+            return
+        }
         v.alpha = 0f
         // RimNote's floating page and ViePacity's Dock step out of the picture for the instant (owner, 2026-12-23)
         // RimNote in pictures (owner, 2026-12-25: "the board keeps disappearing when I hit the shutter"): on by default,

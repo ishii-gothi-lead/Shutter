@@ -25,3 +25,7 @@ the RimNote repo's shutter/ folder on 2026-12-25, history kept. Free and open fo
   little first, so never a tap) the moment the place is in view. The Dock: drag to either edge, a tinted Dock with a white
   rim rises, Shutter rests (fades) there; tap it docked for all settings beside it (keys, place numbers, remember pages,
   RimNote in pictures). The RimNote / ViePacity picture mode and its corner dot come when pictures can land in each app.
+- Settled (owner, 2026-12-25): R379 mode dot top RIGHT; R405 place numbers HIGHLIGHTED (soft yellow); R427 only the
+  simplest: Teach your AI (one offer card, one Yes), nothing else of R427. ViePacity mode: Shutter's tap runs ViePacity's
+  own capture (broadcast com.viepacity.app.SHOOT), so the picture lands on its board. The Dock tone CALLS ("over here",
+  like ViePacity's Dock) as Shutter is carried near the edge, not on settling; round 2 tones: R458 (ticks dockTones2).
