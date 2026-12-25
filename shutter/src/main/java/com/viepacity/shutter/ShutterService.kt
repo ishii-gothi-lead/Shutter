@@ -220,10 +220,12 @@ class ShutterService : AccessibilityService() {
     }
 
     private var panel: View? = null
-    private fun closePanel() { panel?.let { p -> p.animate().alpha(0f).translationX(if (dockRight) dp(24f).toFloat() else -dp(24f).toFloat()).setDuration(300).withEndAction { runCatching { wm.removeView(p) } }.start() }; panel = null
+    private var panelShut = 0L
+    private fun closePanel() { if (panel != null) panelShut = System.currentTimeMillis(); panel?.let { p -> p.animate().alpha(0f).translationX(if (dockRight) dp(24f).toFloat() else -dp(24f).toFloat()).setDuration(300).withEndAction { runCatching { wm.removeView(p) } }.start() }; panel = null
         if (docked) { main.removeCallbacks(rest); main.postDelayed(rest, 1800) } }
     private fun togglePanel(l: WindowManager.LayoutParams) {
         if (panel != null) { closePanel(); return }
+        if (System.currentTimeMillis() - panelShut < 400) return   // the tap on Shutter that just closed it
         main.removeCallbacks(rest)
         val prefs = getSharedPreferences("shutter", Context.MODE_PRIVATE)
         val d = resources.displayMetrics.density
