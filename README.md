@@ -7,4 +7,4 @@ One floating button for screenshots. Free, simple, for anyone, on any app.
 - Keys above the keyboard: put the keyboard away; quote chosen words.
 - Place numbers: a number such as R278 that points back to a place gets a soft yellow highlight; tap it to go there, Back returns you.
 
-Test build: https://github.com/ishii-gothi-lead/Shutter-/releases/download/shutter-build/Shutter-test.apk
+Test build: https://github.com/ishii-gothi-lead/Shutter/releases/download/shutter-build/Shutter-test.apk
