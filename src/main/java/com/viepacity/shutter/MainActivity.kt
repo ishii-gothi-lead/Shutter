@@ -64,7 +64,8 @@ class MainActivity : Activity() {
             // opening Shutter brings the button back if it was tucked away
             getSharedPreferences("shutter", MODE_PRIVATE).edit().putBoolean("hidden", false).apply()
             svc.show()
-            status.text = "Shutter is on. The button is on your screen."
+            val bn = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
+            status.text = "Shutter is on. The button is on your screen.\nBuild $bn"
             go.text = "Done"
             go.setOnClickListener { finish() }
         }
