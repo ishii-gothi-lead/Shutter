@@ -197,7 +197,7 @@ class ShutterService : AccessibilityService() {
         val v = ShutterButton(this)
         wire(v, l)
         runCatching { wm.addView(v, l) }.onSuccess { button = v; lp = l
-            if (p.getBoolean("docked", false)) dock(v, l, p.getBoolean("dockRight", true))
+            if (p.getBoolean("docked", false)) { quietDock = true; dock(v, l, p.getBoolean("dockRight", true)) }
             placeModeDot() }
     }
 
@@ -265,6 +265,21 @@ class ShutterService : AccessibilityService() {
         if (runCatching { wm.addView(d, dl) }.isSuccess) { dockView = d; d.animate().alpha(1f).setDuration(420).start() }
         runCatching { wm.addView(v, l) }
         main.removeCallbacks(rest); main.postDelayed(rest, 1800)
+        if (!quietDock) dockTone()
+        quietDock = false
+    }
+    // the Dock's tone (owner's five, R431): plays as Shutter settles on its Dock; Off in the Dock's settings
+    private var quietDock = false
+    private val TONES = listOf("d26" to "Air, rising", "d28" to "Air, open fifth", "d31" to "Pure, rising", "d36" to "Warm, rising", "d40" to "Warm, four-step")
+    private fun toneRes(id: String) = when (id) { "d26" -> R.raw.dock_d26; "d28" -> R.raw.dock_d28; "d31" -> R.raw.dock_d31; "d36" -> R.raw.dock_d36; else -> R.raw.dock_d40 }
+    private var player: android.media.MediaPlayer? = null
+    private fun dockTone(id: String? = null) {
+        val t = id ?: getSharedPreferences("shutter", Context.MODE_PRIVATE).getString("dockTone", "d40") ?: "d40"
+        if (t == "off") return
+        runCatching { player?.release(); player = android.media.MediaPlayer.create(this, toneRes(t))?.apply {
+            setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            val vv = getSharedPreferences("shutter", Context.MODE_PRIVATE).getInt("toneVol", 80) / 100f; setVolume(vv, vv)
+            setOnCompletionListener { it.release(); if (player === it) player = null }; start() } }
     }
     private fun undock(v: View) {
         docked = false; closePanel(); main.removeCallbacks(rest)
@@ -275,7 +290,8 @@ class ShutterService : AccessibilityService() {
 
     private var panel: View? = null
     private var panelShut = 0L
-    private fun closePanel() { if (panel != null) panelShut = System.currentTimeMillis(); panel?.let { p -> p.animate().alpha(0f).translationX(if (dockRight) dp(24f).toFloat() else -dp(24f).toFloat()).setDuration(300).withEndAction { runCatching { wm.removeView(p) } }.start() }; panel = null
+    private var panelRest: Runnable? = null
+    private fun closePanel() { panelRest?.let { main.removeCallbacks(it) }; panelRest = null; if (panel != null) panelShut = System.currentTimeMillis(); panel?.let { p -> p.animate().alpha(0f).translationX(if (dockRight) dp(24f).toFloat() else -dp(24f).toFloat()).setDuration(300).withEndAction { runCatching { wm.removeView(p) } }.start() }; panel = null
         if (docked) { main.removeCallbacks(rest); main.postDelayed(rest, 1800) } }
     private fun togglePanel(l: WindowManager.LayoutParams) {
         if (panel != null) { closePanel(); return }
@@ -289,7 +305,11 @@ class ShutterService : AccessibilityService() {
             background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = dp(20f).toFloat() }
             elevation = dp(10f).toFloat()
         }
-        col.addView(android.widget.TextView(this).apply { text = "Shutter"; textSize = 20f; setTextColor(0xFF2B2622.toInt()); paint.isFakeBoldText = true; setPadding(0, 0, 0, dp(8f)) })
+        val grip = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(dp(18f), dp(8f), dp(18f), dp(4f)) }
+        grip.addView(View(this).apply { background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFD9D0C4.toInt()); cornerRadius = dp(2f).toFloat() } },
+            android.widget.LinearLayout.LayoutParams(dp(36f), dp(4f)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(8f) })
+        grip.addView(android.widget.TextView(this).apply { text = "Shutter"; textSize = 20f; setTextColor(0xFF2B2622.toInt()); paint.isFakeBoldText = true })
+        col.setPadding(dp(18f), dp(4f), dp(18f), dp(12f)); col.background = null; col.elevation = 0f
         // where pictures land, at the top (owner, 2026-12-25, R379 round 3): RimNote orange, ViePacity blue
         val apps = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
         val names = listOf("rimnote" to "RimNote", "viepacity" to "ViePacity")
@@ -303,12 +323,13 @@ class ShutterService : AccessibilityService() {
         paintApps(); col.addView(apps)
         fun chips(label: String, items: List<Pair<String, () -> Boolean>>, pick: (Int) -> Unit) {
             col.addView(android.widget.TextView(this).apply { text = label; textSize = 15f; setTextColor(0xFF5E5850.toInt()); setPadding(0, dp(10f), 0, dp(6f)) })
-            val r = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+            var r = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
             val vs = items.map { (t, _) -> android.widget.TextView(this).apply { text = t; textSize = 15f; setPadding(dp(13f), dp(7f), dp(13f), dp(7f)) } }
             fun paint() = vs.forEachIndexed { i, tv -> val on = items[i].second()
                 tv.setTextColor(if (on) 0xFF2B2622.toInt() else 0xFF8A8178.toInt())
                 tv.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(12f).toFloat(); setColor(if (on) 0xFFF1E6D4.toInt() else 0xFFFFFFFF.toInt()); setStroke(dp(1f), if (on) 0xFF8C6E4B.toInt() else 0xFFE3DBD0.toInt()) } }
             vs.forEachIndexed { i, tv -> tv.setOnClickListener { pick(i); paint() }
+                if (i > 0 && i % 3 == 0) { col.addView(r); r = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL; setPadding(0, dp(6f), 0, 0) } }
                 r.addView(tv, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8f) }) }
             paint(); col.addView(r)
         }
@@ -318,16 +339,46 @@ class ShutterService : AccessibilityService() {
             if (it < 2) prefs.edit().putString("keySide2", if (it == 0) "left" else "right").apply() else prefs.edit().putInt("keySize2", listOf(36, 40, 48)[it - 2]).apply(); refreshKeys() }
         chips("Place numbers you can tap", listOf("On" to { prefs.getBoolean("marks", true) }, "Off" to { !prefs.getBoolean("marks", true) })) { prefs.edit().putBoolean("marks", it == 0).apply(); if (it == 1) clearMarks() }
         chips("Remember pages", listOf("On" to { prefs.getBoolean("remember", true) }, "Off" to { !prefs.getBoolean("remember", true) })) { prefs.edit().putBoolean("remember", it == 0).apply(); if (it == 1) forgetPage() }
+        chips("Dock tone", TONES.map { (id, n) -> n to { (prefs.getString("dockTone", "d40") ?: "d40") == id } } + listOf("Off" to { prefs.getString("dockTone", "d40") == "off" })) { i ->
+            val id = if (i < TONES.size) TONES[i].first else "off"; prefs.edit().putString("dockTone", id).apply(); if (id != "off") dockTone(id) }
+        col.addView(android.widget.TextView(this).apply { text = "Tone volume"; textSize = 15f; setTextColor(0xFF5E5850.toInt()); setPadding(0, dp(10f), 0, dp(2f)) })
+        col.addView(android.widget.SeekBar(this).apply { max = 100; progress = prefs.getInt("toneVol", 80)
+            progressTintList = android.content.res.ColorStateList.valueOf(0xFFE8743B.toInt()); thumbTintList = android.content.res.ColorStateList.valueOf(0xFFE8743B.toInt())
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(b: android.widget.SeekBar?, v: Int, fromUser: Boolean) { if (fromUser) prefs.edit().putInt("toneVol", v).apply() }
+                override fun onStartTrackingTouch(b: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(b: android.widget.SeekBar?) { dockTone() } }) },
+            android.widget.LinearLayout.LayoutParams(-1, dp(40f)))
         chips("RimNote in pictures", listOf("Stays in" to { prefs.getBoolean("rimIn", true) }, "Steps out" to { !prefs.getBoolean("rimIn", true) })) { prefs.edit().putBoolean("rimIn", it == 0).apply() }
+        val ais = AIS.filter { installed(it.first) }
+        if (ais.isNotEmpty()) chips("Teach your AI to mark its answers", ais.map { (pk, n) -> n to { prefs.getBoolean("taught_$pk", false) } }) { i -> closePanel(); teach(ais[i].first) }
         val w = resources.displayMetrics.widthPixels; val h = resources.displayMetrics.heightPixels
+        // the card: a grip to move it, the settings scroll when they run long; it rests (fades) when left alone
+        val maxH = (h - dp(96f)).coerceAtMost(dp(640f))
+        val scroll = object : android.widget.ScrollView(this) {
+            override fun onMeasure(ws: Int, hs: Int) = super.onMeasure(ws, View.MeasureSpec.makeMeasureSpec(maxH - dp(56f), View.MeasureSpec.AT_MOST)) }
+        scroll.addView(col)
+        val card = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = dp(20f).toFloat() }
+            elevation = dp(10f).toFloat(); addView(grip); addView(scroll) }
         val pw = dp(320f)
         val pl = WindowManager.LayoutParams(pw, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START
                 x = if (dockRight) w - pw - dp(84f) else dp(84f); y = (l.y - dp(140f)).coerceIn(dp(40f), (h - dp(520f)).coerceAtLeast(dp(40f))); title = "Shutter settings" }
-        col.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { closePanel(); true } else false }
-        col.alpha = 0f; col.translationX = if (dockRight) dp(24f).toFloat() else -dp(24f).toFloat()
-        if (runCatching { wm.addView(col, pl) }.isSuccess) { panel = col; col.animate().alpha(1f).translationX(0f).setDuration(380).start() }
+        val restCard = Runnable { card.animate().alpha(0.4f).setDuration(900).start() }
+        fun wake() { card.animate().cancel(); card.animate().alpha(1f).setDuration(250).start(); main.removeCallbacks(restCard); main.postDelayed(restCard, 6000) }
+        panelRest = restCard
+        card.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { closePanel(); true } else false }
+        scroll.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_DOWN) wake(); false }
+        col.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_DOWN) wake(); false }
+        var gx = 0f; var gy = 0f; var px = 0; var py = 0
+        grip.setOnTouchListener { _, e -> when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { wake(); gx = e.rawX; gy = e.rawY; px = pl.x; py = pl.y }
+            MotionEvent.ACTION_MOVE -> { pl.x = (px + (e.rawX - gx)).toInt().coerceIn(0, w - pw); pl.y = (py + (e.rawY - gy)).toInt().coerceIn(0, h - dp(120f)); runCatching { wm.updateViewLayout(card, pl) } }
+            MotionEvent.ACTION_UP -> wake() }; true }
+        card.alpha = 0f; card.translationX = if (dockRight) dp(24f).toFloat() else -dp(24f).toFloat()
+        if (runCatching { wm.addView(card, pl) }.isSuccess) { panel = card; card.animate().alpha(1f).translationX(0f).setDuration(380).start(); main.postDelayed(restCard, 6000) }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -442,6 +493,122 @@ class ShutterService : AccessibilityService() {
         c.text = text; c.setOnClickListener { onTap() }
         c.setOnLongClickListener { dropChip(); true }
     }
+    // ---------------------------------------------------------------------------------------------------------------
+    // Teach your AI (owner, 2026-12-25, R436: "the most approachable… let's try this"). With the one switch the user
+    // already gave, Shutter offers once, in the AI app: "Teach ChatGPT to mark its answers? Shutter will do it." One Yes,
+    // and Shutter opens the app's own instructions, adds one line, saves and comes back; the user watches it happen.
+    // Nothing is changed in another app without that Yes. If a step can't be found, the line is copied to paste by hand.
+    private val AIS = listOf("com.openai.chatgpt" to "ChatGPT", "com.anthropic.claude" to "Claude", "com.google.android.apps.bard" to "Gemini")
+    private val TEACH_LINE = "When an answer has more than one part, open each part on its own line with a place mark, numbered on through our whole conversation and never reused, written exactly like this: \u00a71 \u2022 Short title."
+    private fun installed(pk: String) = runCatching { packageManager.getPackageInfo(pk, 0); true }.getOrDefault(false)
+    private var offerWin: View? = null
+    private var teaching: String? = null
+    private fun maybeOffer(pkg: String) {
+        val ai = AIS.firstOrNull { it.first == pkg } ?: return
+        val p = getSharedPreferences("shutter", Context.MODE_PRIVATE)
+        if (offerWin != null || teaching != null || goChip != null || p.getBoolean("taught_$pkg", false) || p.getBoolean("offered_$pkg", false)) return
+        p.edit().putBoolean("offered_$pkg", true).apply()
+        val card = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(dp(20f), dp(16f), dp(20f), dp(14f))
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = dp(20f).toFloat(); setStroke(dp(2f), 0xFFE8743B.toInt()) }
+            elevation = dp(10f).toFloat() }
+        card.addView(android.widget.TextView(this).apply { text = "Teach ${ai.second} to mark its answers?"; textSize = 18f; setTextColor(0xFF2B2622.toInt()); paint.isFakeBoldText = true })
+        card.addView(android.widget.TextView(this).apply { text = "Each part of an answer gets a place number, so you can tap it and go straight back. Shutter will do it; you'll see it happen."
+            textSize = 15f; setTextColor(0xFF5E5850.toInt()); setPadding(0, dp(6f), 0, dp(12f)) })
+        val row = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        fun btn(t: String, strong: Boolean, go: () -> Unit) = android.widget.TextView(this).apply { text = t; textSize = 16f; setPadding(dp(18f), dp(9f), dp(18f), dp(9f))
+            setTextColor(if (strong) 0xFFFFFFFF.toInt() else 0xFF5E5850.toInt()); paint.isFakeBoldText = strong
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(18f).toFloat(); setColor(if (strong) 0xFFE8743B.toInt() else 0xFFFFFFFF.toInt()); if (!strong) setStroke(dp(1f), 0xFFE3DBD0.toInt()) }
+            setOnClickListener { go() } }
+        row.addView(btn("Not now", false) { dropOffer() }, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(10f) })
+        row.addView(btn("Yes", true) { dropOffer(); teach(pkg) })
+        card.addView(row)
+        val l = WindowManager.LayoutParams(dp(340f).coerceAtMost(resources.displayMetrics.widthPixels - dp(24f)), WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(120f); title = "Shutter teach" }
+        card.alpha = 0f; card.translationY = dp(20f).toFloat()
+        if (runCatching { wm.addView(card, l) }.isSuccess) { offerWin = card; card.animate().alpha(1f).translationY(0f).setDuration(420).start() }
+    }
+    private fun dropOffer() { offerWin?.let { v -> v.animate().alpha(0f).setDuration(300).withEndAction { runCatching { wm.removeView(v) } }.start() }; offerWin = null }
+
+    private fun node(root: android.view.accessibility.AccessibilityNodeInfo?, words: List<String>, d: Int = 0): android.view.accessibility.AccessibilityNodeInfo? {
+        if (root == null || d > 60) return null
+        val t = ((root.text ?: "").toString() + " " + (root.contentDescription ?: "").toString()).lowercase().trim()
+        if (t.isNotBlank() && words.any { t.contains(it) } && t.length < 60) return root
+        for (k in 0 until root.childCount) node(root.getChild(k), words, d + 1)?.let { return it }
+        return null
+    }
+    private fun press(n: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+        var c: android.view.accessibility.AccessibilityNodeInfo? = n; var i = 0
+        while (c != null && i < 6) { if (c.isClickable) return c.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK); c = c.parent; i++ }
+        return false
+    }
+    private fun editable(root: android.view.accessibility.AccessibilityNodeInfo?, out: MutableList<android.view.accessibility.AccessibilityNodeInfo>, d: Int = 0) {
+        if (root == null || d > 60) return
+        if (root.isEditable && !root.isPassword) out.add(root)
+        for (k in 0 until root.childCount) editable(root.getChild(k), out, d + 1)
+    }
+    fun teach(pkg: String) {
+        val name = AIS.firstOrNull { it.first == pkg }?.second ?: return
+        val open = packageManager.getLaunchIntentForPackage(pkg) ?: return
+        teaching = pkg; goStop = false
+        chip("Teaching $name \u00b7 tap to stop") { goStop = true; dropChip(); teaching = null }
+        if (rootInActiveWindow?.packageName?.toString() != pkg) runCatching { startActivity(open.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        // the way in, each app's own words; a step already passed is skipped when a later one shows
+        val steps: List<List<String>> = when (pkg) {
+            "com.openai.chatgpt" -> listOf(listOf("open sidebar", "sidebar", "menu"), listOf("settings"), listOf("personalization", "personalisation", "customize chatgpt", "customise chatgpt"), listOf("custom instructions"))
+            "com.anthropic.claude" -> listOf(listOf("open menu", "menu", "sidebar"), listOf("settings"), listOf("profile"), listOf("personal preferences", "preferences"))
+            else -> listOf(listOf("main menu", "menu", "sidebar"), listOf("settings"), listOf("saved info", "instructions for gemini", "personal context"))
+        }
+        var at = 0; var tries = 0; var phase = 0   // 0 finding the place, 1 writing, 2 saving
+        fun fail() { teaching = null
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            runCatching { cm.setPrimaryClip(android.content.ClipData.newPlainText("Shutter", TEACH_LINE)) }
+            chip("Couldn't finish in $name. The line is copied; paste it into its instructions \u00b7 tap to close") { dropChip() } }
+        fun done() { teaching = null
+            getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putBoolean("taught_$pkg", true).apply()
+            var backs = 0
+            val back = object : Runnable { override fun run() { if (backs++ < 4 && node(rootInActiveWindow, listOf("custom instructions", "personalization", "settings", "personal preferences", "saved info")) != null) { performGlobalAction(GLOBAL_ACTION_BACK); main.postDelayed(this, 450) } } }
+            main.postDelayed(back, 600)
+            chip("$name learned. Its answers will carry place numbers \u00b7 tap to close") { dropChip() }
+            main.postDelayed({ if (goChip?.let { (it as? android.widget.TextView)?.text?.startsWith(name) } == true) dropChip() }, 6000) }
+        val step = object : Runnable { override fun run() {
+            if (goStop) { teaching = null; return }
+            if (++tries > 70) { fail(); return }
+            val root = rootInActiveWindow
+            if (root?.packageName?.toString() != pkg) { main.postDelayed(this, 400); return }
+            when (phase) {
+                0 -> {
+                    // jump ahead to the furthest step whose words are already on screen
+                    for (j in steps.indices.reversed()) if (j >= at && node(root, steps[j]) != null) { at = j; break }
+                    if (at == steps.size - 1) { val n = node(root, steps[at]); if (n != null && press(n)) phase = 1; main.postDelayed(this, 700); return }
+                    val n = node(root, steps[at])
+                    if (n != null && press(n)) at++ else {
+                        // the entry may sit further down a list
+                        scroller(root)?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) }
+                    main.postDelayed(this, 650)
+                }
+                1 -> {
+                    val eds = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>(); editable(root, eds)
+                    if (eds.isEmpty()) { node(root, listOf("enable customization", "enable customisation"))?.let { press(it) }; main.postDelayed(this, 500); return }
+                    val hints = listOf("respond", "traits", "preferences", "instructions", "know about")
+                    val ed = eds.firstOrNull { e -> val h = ((e.hintText ?: "").toString() + " " + (e.contentDescription ?: "").toString() + " " + (e.text ?: "").toString()).lowercase(); hints.any { h.contains(it) } } ?: eds.last()
+                    val have = (ed.text ?: "").toString().let { if (ed.isShowingHintText) "" else it }
+                    if (!have.contains("\u00a71 \u2022")) {
+                        val args = android.os.Bundle().apply { putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, if (have.isBlank()) TEACH_LINE else have.trimEnd() + "\n\n" + TEACH_LINE) }
+                        ed.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS)
+                        if (!ed.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, args)) { fail(); return }
+                    }
+                    phase = 2; main.postDelayed(this, 600)
+                }
+                else -> {
+                    val sv = node(root, listOf("save", "update", "done"))
+                    if (sv != null && press(sv)) { done(); return }
+                    main.postDelayed(this, 500)
+                }
+            }
+        } }
+        main.postDelayed(step, 1200)
+    }
+
     private fun dropChip() { goStop = true; goChip?.let { runCatching { wm.removeView(it) } }; goChip = null; markSoon(500) }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -620,7 +787,7 @@ class ShutterService : AccessibilityService() {
     private fun marksOn() = getSharedPreferences("shutter", Context.MODE_PRIVATE).getBoolean("marks", true)
     private fun markSoon(ms: Long) { main.removeCallbacks(markRun); main.postDelayed(markRun, ms) }
     fun clearMarks() { marks.forEach { runCatching { wm.removeView(it) } }; marks.clear(); markedSig = "" }
-    private val refRe = Regex("(?<![A-Za-z0-9])R\\d{1,4}(?![0-9])")
+    private val refRe = Regex("(?<![A-Za-z0-9])(?:R|\u00a7)\\d{1,4}(?![0-9])")
     /** the place itself ("R278 •" opening a line) isn't marked: only mentions that point back to it */
     private fun isPlace(t: String, r: IntRange): Boolean {
         val lineStart = t.lastIndexOf('\n', r.first - 1) + 1
@@ -634,6 +801,7 @@ class ShutterService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString() ?: return
         if (pkg == packageName || pkg.contains("systemui") || pkg.contains("launcher")) return
+        maybeOffer(pkg)
         val found = mutableListOf<Pair<String, android.graphics.RectF>>()
         val all = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(root, all)
         val screen = android.graphics.Rect(0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)

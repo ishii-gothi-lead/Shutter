@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <queries><package android:name="com.viepacity.rimnote" /><package android:name="com.viepacity.app" /></queries>
+    <queries><package android:name="com.viepacity.rimnote" /><package android:name="com.viepacity.app" /><package android:name="com.openai.chatgpt" /><package android:name="com.anthropic.claude" /><package android:name="com.google.android.apps.bard" /></queries>
     <application android:label="Shutter" android:icon="@mipmap/ic_shutter" android:roundIcon="@mipmap/ic_shutter"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true">
