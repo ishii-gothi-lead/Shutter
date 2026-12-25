@@ -292,7 +292,7 @@ class ShutterService : AccessibilityService() {
     private fun dropChip() { goStop = true; goChip?.let { runCatching { wm.removeView(it) } }; goChip = null; markSoon(500) }
 
     fun goTo(ref: String) {
-        clearMarks(); dropChip(); goStop = false; goSteps = 0; goRef = ref
+        clearMarks(); dropChip(); dropLight(); goStop = false; goSteps = 0; stillCount = 0; goRef = ref
         main.postDelayed({
             val root = rootInActiveWindow ?: return@postDelayed
             // where you are now: the last words on screen, to come back to
@@ -302,24 +302,91 @@ class ShutterService : AccessibilityService() {
             step()
         }, 450)
     }
+    /* Going there smoothly (owner, 2026-12-25: "faster, definitely smoother; the jerkiness is not nice"): Shutter drags the
+       page with a finger's gentle, steady stroke and holds still at its end, so the page glides and settles without a
+       jump or a fling; between strokes it looks for the place. Where strokes aren't allowed, the old page step stands in. */
+    private fun glide(sc: android.view.accessibility.AccessibilityNodeInfo, back: Boolean, done: (Boolean) -> Unit) {
+        val r = android.graphics.Rect(); sc.getBoundsInScreen(r)
+        // a column clear of Shutter's own button, so the stroke never lands on it
+        val br = android.graphics.Rect(); button?.let { b -> val loc = IntArray(2); b.getLocationOnScreen(loc); br.set(loc[0], loc[1], loc[0] + b.width, loc[1] + b.height) }
+        val x = listOf(0.5f, 0.3f, 0.7f).map { r.left + r.width() * it }.firstOrNull { x -> x < br.left - dp(12f) || x > br.right + dp(12f) } ?: (r.left + r.width() * 0.5f)
+        val top = r.top + r.height() * 0.14f; val bot = r.top + r.height() * 0.86f
+        val (y0, y1) = if (back) top to bot else bot to top
+        val p1 = android.graphics.Path().apply { moveTo(x, y0); lineTo(x, y1) }
+        val s1 = android.accessibilityservice.GestureDescription.StrokeDescription(p1, 0, 230, true)
+        val ok = dispatchGesture(android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(), object : GestureResultCallback() {
+            override fun onCompleted(g: android.accessibilityservice.GestureDescription?) {
+                val p2 = android.graphics.Path().apply { moveTo(x, y1); lineTo(x, y1 + 0.5f) }
+                val s2 = s1.continueStroke(p2, 0, 45, false)
+                if (!dispatchGesture(android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(), object : GestureResultCallback() {
+                        override fun onCompleted(g: android.accessibilityservice.GestureDescription?) { main.postDelayed({ done(true) }, 40) }
+                        override fun onCancelled(g: android.accessibilityservice.GestureDescription?) { done(true) } }, null)) done(true)
+            }
+            override fun onCancelled(g: android.accessibilityservice.GestureDescription?) { done(false) }
+        }, null)
+        if (!ok) done(sc.performAction(if (back) android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+    }
+    private fun screenSig(root: android.view.accessibility.AccessibilityNodeInfo?): String {
+        val all = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(root, all)
+        return all.joinToString("|") { it.first.take(24) }.hashCode().toString()
+    }
+    private var stillCount = 0
     private fun step() {
         if (goStop) return
         val root = rootInActiveWindow
         val hit = placeIn(root, goRef)
         if (hit != null) {
             hit.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
+            // the place itself lights up as you arrive, in the same yellow as the number you tapped
+            main.postDelayed({ lightPlace(goRef) }, 260)
             chip("Back to where you were") { goBack() }
             return
         }
         val sc = scroller(root)
-        if (sc == null || goSteps >= 600 || !sc.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
-            chip("$goRef not found \u00b7 Back") { goBack() }; return
+        if (sc == null || goSteps >= 600) { chip("$goRef not found \u00b7 Back") { goBack() }; return }
+        val before = screenSig(root)
+        glide(sc, true) { moved ->
+            val after = screenSig(rootInActiveWindow)
+            stillCount = if (!moved || after == before) stillCount + 1 else 0
+            if (stillCount >= 2) { chip("$goRef not found \u00b7 Back") { goBack() }; return@glide }
+            goSteps++
+            step()
         }
-        goSteps++
-        main.postDelayed({ step() }, 220)
+    }
+    private var placeLight: View? = null
+    private fun dropLight() { placeLight?.let { runCatching { wm.removeView(it) } }; placeLight = null }
+    private fun lightPlace(ref: String) {
+        dropLight()
+        val root = rootInActiveWindow ?: return
+        val n = placeIn(root, ref) ?: return
+        val t = n.text?.toString() ?: ""
+        val i = t.indexOf(ref).takeIf { it >= 0 }
+        var r: android.graphics.RectF? = null
+        if (i != null) {
+            val args = android.os.Bundle().apply {
+                putInt(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, i)
+                putInt(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, ref.length) }
+            if (runCatching { n.refreshWithExtraData(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, args) }.getOrDefault(false)) {
+                @Suppress("DEPRECATION")
+                runCatching { n.extras.getParcelableArray(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY) }.getOrNull()?.forEach { b ->
+                    val f = b as? android.graphics.RectF ?: return@forEach; if (r == null) r = android.graphics.RectF(f) else r!!.union(f) }
+            }
+        }
+        val rr = r ?: run { val b = android.graphics.Rect(); n.getBoundsInScreen(b); android.graphics.RectF(b.left.toFloat(), b.top.toFloat(), b.left + dp(64f).toFloat(), b.top + dp(28f).toFloat()) }
+        val v = object : View(this) {
+            val band = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x80FFD84D.toInt() }
+            override fun onDraw(cv: Canvas) { val r0 = 4f * resources.displayMetrics.density; cv.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), r0, r0, band) }
+        }
+        val pad = dp(4f)
+        val l = WindowManager.LayoutParams(rr.width().toInt() + pad * 2, rr.height().toInt() + pad, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = rr.left.toInt() - pad; y = rr.top.toInt(); title = "Shutter place found" }
+        v.alpha = 0f
+        if (runCatching { wm.addView(v, l) }.isSuccess) { placeLight = v; v.animate().alpha(1f).setDuration(380).start() }
+        main.postDelayed({ placeLight?.animate()?.alpha(0f)?.setDuration(600)?.withEndAction { dropLight() }?.start() }, 6000)
     }
     private fun goBack() {
-        goStop = false
+        goStop = false; dropLight()
         val total = goSteps
         chip("Going back \u00b7 tap to stop") { dropChip() }
         var done = 0
@@ -328,10 +395,8 @@ class ShutterService : AccessibilityService() {
             val root = rootInActiveWindow
             val anchor = goAnchor
             if (done >= total && (anchor == null || run { val all = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(root, all); all.any { it.first == anchor } } || done >= total + 12)) { dropChip(); return }
-            val sc = scroller(root)
-            if (sc == null || !sc.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) { dropChip(); return }
-            done++
-            main.postDelayed({ fwd() }, 200)
+            val sc = scroller(root) ?: run { dropChip(); return }
+            glide(sc, false) { moved -> if (!moved) { dropChip(); return@glide }; done++; fwd() }
         }
         fwd()
     }
