@@ -197,10 +197,11 @@ class ShutterService : AccessibilityService() {
         val v = ShutterButton(this)
         wire(v, l)
         runCatching { wm.addView(v, l) }.onSuccess { button = v; lp = l
-            if (p.getBoolean("docked", false)) dock(v, l, p.getBoolean("dockRight", true)) }
+            if (p.getBoolean("docked", false)) dock(v, l, p.getBoolean("dockRight", true))
+            placeModeDot() }
     }
 
-    fun hide() { closePanel(); dockView?.let { runCatching { wm.removeView(it) } }; dockView = null; button?.let { runCatching { wm.removeView(it) } }; button = null }
+    fun hide() { modeDot?.let { runCatching { wm.removeView(it) } }; modeDot = null; closePanel(); dockView?.let { runCatching { wm.removeView(it) } }; dockView = null; button?.let { runCatching { wm.removeView(it) } }; button = null }
 
     // ---------------------------------------------------------------------------------------------------------------
     // The Dock (owner, 2026-12-25: "these should be in / on the Dock"; preview R379): drag Shutter to either edge and its
@@ -223,6 +224,26 @@ class ShutterService : AccessibilityService() {
         else runCatching { wm.updateViewLayout(g, gl) }
     }
     private fun dropGhost() { ghostV?.let { if (it.parent != null) runCatching { wm.removeView(it) } }; ghostV = null; ghostLp = null }
+    // the mode dot: as small as RimNote's page dots, in the top corner above everything; orange = RimNote, blue = ViePacity
+    private var modeDot: View? = null
+    fun placeModeDot() {
+        val prefs = getSharedPreferences("shutter", Context.MODE_PRIVATE)
+        val col = if (prefs.getString("mode", "rimnote") == "viepacity") 0xFF3B7BE0.toInt() else 0xFFE8743B.toInt()
+        val v = modeDot ?: object : View(this) {
+            val pen = Paint(Paint.ANTI_ALIAS_FLAG); var c = col
+            override fun onDraw(cv: Canvas) { pen.color = 0xFFFFFFFF.toInt(); cv.drawCircle(width / 2f, height / 2f, width / 2f, pen); pen.color = c; cv.drawCircle(width / 2f, height / 2f, width / 2f - dp(1.5f), pen) }
+        }.also { modeDot = it }
+        @Suppress("UNCHECKED_CAST") runCatching { v.javaClass.getDeclaredField("c").apply { isAccessible = true }.setInt(v, col) }
+        v.invalidate()
+        if (v.parent == null) {
+            val sz = dp(10f); val top = resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) resources.getDimensionPixelSize(it) else dp(24f) }
+            val right = prefs.getString("dotSide", "right") != "left"
+            val l = WindowManager.LayoutParams(sz, sz, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or (if (right) Gravity.END else Gravity.START); x = dp(12f); y = top + dp(6f); title = "Shutter mode" }
+            runCatching { wm.addView(v, l) }
+        }
+    }
     private var docked = false
     private var dockRight = true
     private var dockView: View? = null
@@ -272,7 +293,18 @@ class ShutterService : AccessibilityService() {
             background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = dp(20f).toFloat() }
             elevation = dp(10f).toFloat()
         }
-        col.addView(android.widget.TextView(this).apply { text = "Shutter"; textSize = 20f; setTextColor(0xFF2B2622.toInt()); paint.isFakeBoldText = true; setPadding(0, 0, 0, dp(6f)) })
+        col.addView(android.widget.TextView(this).apply { text = "Shutter"; textSize = 20f; setTextColor(0xFF2B2622.toInt()); paint.isFakeBoldText = true; setPadding(0, 0, 0, dp(8f)) })
+        // where pictures land, at the top (owner, 2026-12-25, R379 round 3): RimNote orange, ViePacity blue
+        val apps = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        val names = listOf("rimnote" to "RimNote", "viepacity" to "ViePacity")
+        val tiles = names.map { (_, n) -> android.widget.TextView(this).apply { text = n; textSize = 16f; gravity = Gravity.CENTER; paint.isFakeBoldText = true; setPadding(0, dp(10f), 0, dp(10f)) } }
+        fun paintApps() = tiles.forEachIndexed { i, tv -> val on = prefs.getString("mode", "rimnote") == names[i].first
+            val c = if (i == 0) 0xFFE8743B.toInt() else 0xFF3B7BE0.toInt()
+            tv.setTextColor(if (on) 0xFF2B2622.toInt() else 0xFF8A8178.toInt())
+            tv.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(12f).toFloat(); setColor(if (on) (if (i == 0) 0xFFFBE6D8.toInt() else 0xFFDCE8FA.toInt()) else 0xFFFFFFFF.toInt()); setStroke(dp(if (on) 2f else 1f), if (on) c else 0xFFE3DBD0.toInt()) } }
+        tiles.forEachIndexed { i, tv -> tv.setOnClickListener { prefs.edit().putString("mode", names[i].first).apply(); paintApps(); placeModeDot() }
+            apps.addView(tv, android.widget.LinearLayout.LayoutParams(0, -2, 1f).apply { if (i == 0) marginEnd = dp(8f) }) }
+        paintApps(); col.addView(apps)
         fun chips(label: String, items: List<Pair<String, () -> Boolean>>, pick: (Int) -> Unit) {
             col.addView(android.widget.TextView(this).apply { text = label; textSize = 15f; setTextColor(0xFF5E5850.toInt()); setPadding(0, dp(10f), 0, dp(6f)) })
             val r = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
