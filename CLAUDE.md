@@ -13,3 +13,8 @@ the RimNote repo's shutter/ folder on 2026-12-25, history kept. Free and open fo
 - Waiting: the Dock (preview "RimNote · R379 Shutter on its Dock", round 3): mode dot in a top corner (orange = pictures
   land in RimNote, blue = ViePacity), app names at the top of the Dock's settings, all settings on the Dock.
 - Decisions for the other apps live in the RimNote and ViePacity repos' CLAUDE.md files.
+- Go to (owner, 2026-12-25): glides with steady finger strokes that settle (canPerformGestures), never page jumps; the
+  place found lights up in the same soft yellow as the number tapped. Pricing talk: 5 days free, then $0.99 once
+  (screenshots likely stay free after; owner to confirm), after the LLC.
+- Talk next: Find in any app (search words and numbers on the page in front) and user-marked places (highlight an area,
+  Shutter remembers it and finds it later).
