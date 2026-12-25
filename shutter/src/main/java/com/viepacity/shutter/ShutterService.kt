@@ -488,7 +488,7 @@ class ShutterService : AccessibilityService() {
     }
     /** the place itself: a line that opens with the number, then a bullet or a dot ("R278 • Index tabs") */
     private fun placeIn(root: android.view.accessibility.AccessibilityNodeInfo?, ref: String): android.view.accessibility.AccessibilityNodeInfo? {
-        val re = Regex("(^|\\n)\\s*\\**" + Regex.escape(ref) + "\\s*[\u2022\u00b7\\-\u2013\u2014:]", RegexOption.IGNORE_CASE)
+        val re = Regex("(^|\\n)\\s*\\**" + Regex.escape(ref) + "\\s*\\**\\s*[\u2022\u00b7]", RegexOption.IGNORE_CASE)
         val all = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(root, all)
         return all.lastOrNull { re.containsMatchIn(it.first) }?.second
     }
@@ -655,7 +655,7 @@ class ShutterService : AccessibilityService() {
         while (memLines.size > 5000) memLines.remove(memLines.keys.first())
         prevSnap = cur
     }
-    private fun placeRe(ref: String) = Regex("(^|\\n)\\s*\\**" + Regex.escape(ref) + "\\s*[\u2022\u00b7\\-\u2013\u2014:]", RegexOption.IGNORE_CASE)
+    private fun placeRe(ref: String) = Regex("(^|\\n)\\s*\\**" + Regex.escape(ref) + "\\s*\\**\\s*[\u2022\u00b7]", RegexOption.IGNORE_CASE)
     private fun remembered(ref: String): Float? { val re = placeRe(ref); return memLines.entries.lastOrNull { re.containsMatchIn(it.key) }?.value }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -805,7 +805,7 @@ class ShutterService : AccessibilityService() {
     private fun isPlace(t: String, r: IntRange): Boolean {
         val lineStart = t.lastIndexOf('\n', r.first - 1) + 1
         if (t.substring(lineStart, r.first).trim('*', ' ').isNotEmpty()) return false
-        return Regex("^\\s*\\**\\s*[\u2022\u00b7:\\-\u2013\u2014]").containsMatchIn(t.substring(r.last + 1).take(6))
+        return Regex("^\\s*\\**\\s*[\u2022\u00b7]").containsMatchIn(t.substring(r.last + 1).take(6))
     }
     private var markedSig = ""
     private fun markNow() {
