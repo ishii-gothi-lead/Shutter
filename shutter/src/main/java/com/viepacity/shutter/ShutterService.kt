@@ -132,12 +132,32 @@ class ShutterService : AccessibilityService() {
         l.width = w; l.height = size
         l.x = if (right) kbRect.right - w - dp(16f) else kbRect.left + dp(if (tablet) 12f else 6f)
         l.y = kbRect.top - size - dp(14f)
+        // a button already there (send, a microphone): the keys step aside along their row, or up a row
+        // (owner, 2026-12-25: "the down key is in the way", a remedy for now)
+        runCatching { stepAside(l, w, size) }
         val v = keys ?: KeyBar(this, right, { performGlobalAction(GLOBAL_ACTION_BACK) }, { quoteChosen() }).also { keys = it }
         val sig = "${l.x},${l.y},$w,$size,$chosen,$right"
         if (v.quote != chosen || v.right != right) { v.quote = chosen; v.right = right; v.invalidate() }
         if (v.parent == null) runCatching { wm.addView(v, l) }.onSuccess { placed = sig }
         else if (sig != placed) runCatching { wm.updateViewLayout(v, l) }.onSuccess { placed = sig }
         keysLp = l
+    }
+    private fun stepAside(l: WindowManager.LayoutParams, w: Int, h: Int) {
+        val root = rootInActiveWindow ?: return
+        val taken = mutableListOf<android.graphics.Rect>()
+        fun walk(n: android.view.accessibility.AccessibilityNodeInfo?, d: Int) {
+            if (n == null || d > 40) return
+            if (n.isClickable || n.isEditable) { val r = android.graphics.Rect(); n.getBoundsInScreen(r); if (r.width() < dp(240f) && r.height() < dp(140f)) taken.add(r) }
+            for (k in 0 until n.childCount) walk(n.getChild(k), d + 1)
+        }
+        walk(root, 0)
+        fun free(x: Int, y: Int): Boolean { val me = android.graphics.Rect(x - dp(4f), y - dp(4f), x + w + dp(4f), y + h + dp(4f)); return taken.none { android.graphics.Rect.intersects(it, me) } }
+        if (free(l.x, l.y)) return
+        val sw = resources.displayMetrics.widthPixels; val step = dp(8f)
+        val xs = (0..(sw / step)).map { it * step }.filter { it + w <= sw - dp(4f) }.sortedBy { kotlin.math.abs(it - l.x) }
+        xs.firstOrNull { free(it, l.y) }?.let { l.x = it; return }
+        val up = l.y - h - dp(10f)
+        if (free(l.x, up)) l.y = up
     }
     fun refreshKeys() { dropKeys(); keys = null; keysLp = null; placeKeys() }
     private var placed = ""
@@ -186,6 +206,23 @@ class ShutterService : AccessibilityService() {
     // The Dock (owner, 2026-12-25: "these should be in / on the Dock"; preview R379): drag Shutter to either edge and its
     // Dock rises to meet it, an even tint with a white rim, as ViePort's. Resting there, Shutter fades; a touch brings it
     // back. Tap it while docked and Shutter's settings slide out beside it. Drag it away and it is just the button again.
+    private fun nearEdge(l: WindowManager.LayoutParams): Boolean { val w = resources.displayMetrics.widthPixels; return l.x <= dp(96f) || l.x + l.width >= w - dp(96f) }
+    private var ghostV: View? = null; private var ghostLp: WindowManager.LayoutParams? = null
+    /** while Shutter is carried near an edge, its Dock shows faintly there, so you can see where it will rest */
+    private fun ghost(l: WindowManager.LayoutParams) {
+        if (docked || !nearEdge(l)) { dropGhost(); return }
+        val w = resources.displayMetrics.widthPixels; val right = l.x + l.width / 2 > w / 2
+        val gl = ghostLp ?: WindowManager.LayoutParams(dp(72f), dp(118f), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; title = "Shutter Dock, near" }
+        gl.x = if (right) w - dp(72f) else 0; gl.y = l.y + l.height / 2 - dp(59f)
+        val g = ghostV ?: View(this).also { ghostV = it; it.alpha = 0f }
+        g.background = android.graphics.drawable.GradientDrawable().apply { setColor(0x24E8743B); setStroke(dp(2f), 0xCCFFFFFF.toInt())
+            val c = dp(26f).toFloat(); cornerRadii = if (right) floatArrayOf(c, c, 0f, 0f, 0f, 0f, c, c) else floatArrayOf(0f, 0f, c, c, c, c, 0f, 0f) }
+        if (g.parent == null) { if (runCatching { wm.addView(g, gl) }.isSuccess) { ghostLp = gl; g.animate().alpha(1f).setDuration(260).start() } }
+        else runCatching { wm.updateViewLayout(g, gl) }
+    }
+    private fun dropGhost() { ghostV?.let { if (it.parent != null) runCatching { wm.removeView(it) } }; ghostV = null; ghostLp = null }
     private var docked = false
     private var dockRight = true
     private var dockView: View? = null
@@ -278,7 +315,8 @@ class ShutterService : AccessibilityService() {
                     val dx = e.rawX - sx; val dy = e.rawY - sy
                     val sl = if (tucked) slop * 3 else slop   // a tap on the slim tab may wander a little
                     if (!moved && (abs(dx) > sl || abs(dy) > sl)) { moved = true; main.removeCallbacks(hold) }
-                    if (moved) { if (!tucked) l.x = ox + dx.toInt(); l.y = oy + dy.toInt(); runCatching { wm.updateViewLayout(v, l) } }
+                    if (moved) { if (!tucked) l.x = ox + dx.toInt(); l.y = oy + dy.toInt(); runCatching { wm.updateViewLayout(v, l) }
+                        if (!tucked) ghost(l) }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(hold); v.isPressed = false
@@ -290,7 +328,8 @@ class ShutterService : AccessibilityService() {
                         getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putInt("x", l.x).putInt("y", l.y).apply() }
                     else if (act == Release.SAVE) { getSharedPreferences("shutter", Context.MODE_PRIVATE).edit().putInt("x", l.x).putInt("y", l.y).apply()
                         val w = resources.displayMetrics.widthPixels
-                        if (l.x <= dp(28f) || l.x + l.width >= w - dp(28f)) dock(v, l, l.x + l.width / 2 > w / 2) else if (docked) undock(v) }
+                        dropGhost()
+                        if (nearEdge(l)) dock(v, l, l.x + l.width / 2 > w / 2) else if (docked) undock(v) }
                     else if (act == Release.SHOOT) { if (docked) togglePanel(l) else shoot(v) }
                 }
             }
