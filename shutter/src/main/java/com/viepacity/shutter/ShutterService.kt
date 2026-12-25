@@ -229,12 +229,8 @@ class ShutterService : AccessibilityService() {
     fun placeModeDot() {
         val prefs = getSharedPreferences("shutter", Context.MODE_PRIVATE)
         val col = if (prefs.getString("mode", "rimnote") == "viepacity") 0xFF3B7BE0.toInt() else 0xFFE8743B.toInt()
-        val v = modeDot ?: object : View(this) {
-            val pen = Paint(Paint.ANTI_ALIAS_FLAG); var c = col
-            override fun onDraw(cv: Canvas) { pen.color = 0xFFFFFFFF.toInt(); cv.drawCircle(width / 2f, height / 2f, width / 2f, pen); pen.color = c; cv.drawCircle(width / 2f, height / 2f, width / 2f - dp(1.5f), pen) }
-        }.also { modeDot = it }
-        @Suppress("UNCHECKED_CAST") runCatching { v.javaClass.getDeclaredField("c").apply { isAccessible = true }.setInt(v, col) }
-        v.invalidate()
+        val v = (modeDot as? DotView) ?: DotView(this).also { modeDot = it }
+        v.c = col; v.invalidate()
         if (v.parent == null) {
             val sz = dp(10f); val top = resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) resources.getDimensionPixelSize(it) else dp(24f) }
             val right = prefs.getString("dotSide", "right") != "left"
@@ -766,4 +762,15 @@ fun tabRelease(tucked: Boolean, held: Boolean, moved: Boolean, pulledPx: Float, 
     moved -> Release.SAVE
     tucked -> Release.NONE
     else -> Release.SHOOT
+}
+
+/** the mode dot: a small coloured circle with a white rim */
+class DotView(c0: Context) : View(c0) {
+    var c = 0xFFE8743B.toInt()
+    private val pen = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(cv: Canvas) {
+        val r = width / 2f; val rim = 1.5f * resources.displayMetrics.density
+        pen.color = 0xFFFFFFFF.toInt(); cv.drawCircle(r, height / 2f, r, pen)
+        pen.color = c; cv.drawCircle(r, height / 2f, r - rim, pen)
+    }
 }
