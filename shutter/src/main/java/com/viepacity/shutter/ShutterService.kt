@@ -368,7 +368,7 @@ class ShutterService : AccessibilityService() {
         }
         val sc = scroller(root)
         if (sc == null || goSteps >= 800) { dropVeil(); chip("$goRef not found \u00b7 Back") { goBack() }; return }
-        if (veil == null) showVeil(sc, "Finding $goRef")
+        // no veil (owner, 2026-12-25: "that looks odd")
         val before = screenSig(root)
         val moved = sc.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
         main.postDelayed({
@@ -417,7 +417,6 @@ class ShutterService : AccessibilityService() {
         // already readable (most websites): straight back, no turning
         rootInActiveWindow?.let { root -> val all = mutableListOf<Pair<String, android.view.accessibility.AccessibilityNodeInfo>>(); texts(root, all)
             all.lastOrNull { it.first == anchor }?.second?.let { n -> if (total == 0 || n.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)) { dropChip(); return } } }
-        showVeil(scroller(rootInActiveWindow), "Back to where you were")
         var done = 0
         fun fwd() {
             if (goStop) { dropVeil(); return }
