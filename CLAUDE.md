@@ -18,3 +18,6 @@ the RimNote repo's shutter/ folder on 2026-12-25, history kept. Free and open fo
   (screenshots likely stay free after; owner to confirm), after the LLC.
 - Talk next: Find in any app (search words and numbers on the page in front) and user-marked places (highlight an area,
   Shutter remembers it and finds it later).
+- Built 2026-12-25 (R415, R419): Remember pages (memory only, per app, forgotten on leaving; Shutter's screen On/Off) and
+  smooth movement: one virtual finger at an even speed with a still hold before lifting (no page jumps, no fling, no veil).
+  A remembered place = one glide of the known distance; an unseen one = a smooth roll up, looking as it goes.
