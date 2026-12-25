@@ -216,7 +216,10 @@ class ShutterService : AccessibilityService() {
     private fun shoot(v: View) {
         v.alpha = 0f
         // RimNote's floating page and ViePacity's Dock step out of the picture for the instant (owner, 2026-12-23)
-        for (pk in listOf("com.viepacity.rimnote", "com.viepacity.app")) runCatching { sendBroadcast(android.content.Intent("com.viepacity.CAPTURE").setPackage(pk).putExtra("on", true)) }
+        // RimNote in pictures (owner, 2026-12-25: "the board keeps disappearing when I hit the shutter"): on by default,
+        // RimNote's floating page stays in the picture and isn't asked to step out at all
+        val rimIn = getSharedPreferences("shutter", Context.MODE_PRIVATE).getBoolean("rimIn", true)
+        for (pk in listOf("com.viepacity.rimnote", "com.viepacity.app")) if (!(rimIn && pk == "com.viepacity.rimnote")) runCatching { sendBroadcast(android.content.Intent("com.viepacity.CAPTURE").setPackage(pk).putExtra("on", true)) }
         main.postDelayed({ performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT) }, 220)
         main.postDelayed({ v.alpha = 1f
             for (pk in listOf("com.viepacity.rimnote", "com.viepacity.app")) runCatching { sendBroadcast(android.content.Intent("com.viepacity.CAPTURE").setPackage(pk).putExtra("on", false)) } }, 1300)
@@ -342,11 +345,17 @@ class ShutterService : AccessibilityService() {
     private val markRun = Runnable { markNow() }
     private fun marksOn() = getSharedPreferences("shutter", Context.MODE_PRIVATE).getBoolean("marks", true)
     private fun markSoon(ms: Long) { main.removeCallbacks(markRun); main.postDelayed(markRun, ms) }
-    fun clearMarks() { marks.forEach { runCatching { wm.removeView(it) } }; marks.clear() }
+    fun clearMarks() { marks.forEach { runCatching { wm.removeView(it) } }; marks.clear(); markedSig = "" }
     private val refRe = Regex("(?<![A-Za-z0-9])R\\d{1,4}(?![0-9])")
+    /** the place itself ("R278 •" opening a line) isn't marked: only mentions that point back to it */
+    private fun isPlace(t: String, r: IntRange): Boolean {
+        val lineStart = t.lastIndexOf('\n', r.first - 1) + 1
+        if (t.substring(lineStart, r.first).trim('*', ' ').isNotEmpty()) return false
+        return Regex("^\\s*\\**\\s*[\u2022\u00b7:\\-\u2013\u2014]").containsMatchIn(t.substring(r.last + 1).take(6))
+    }
+    private var markedSig = ""
     private fun markNow() {
-        clearMarks()
-        if (!marksOn() || goChip != null) return
+        if (!marksOn() || goChip != null) { clearMarks(); markedSig = ""; return }
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString() ?: return
         if (pkg == packageName || pkg.contains("systemui") || pkg.contains("launcher")) return
@@ -357,6 +366,7 @@ class ShutterService : AccessibilityService() {
             if (n.text == null) continue
             for (m in refRe.findAll(t)) {
                 if (found.size >= 24) break
+                if (isPlace(t, m.range)) continue
                 val args = android.os.Bundle().apply {
                     putInt(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, m.range.first)
                     putInt(android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, m.value.length) }
@@ -370,10 +380,15 @@ class ShutterService : AccessibilityService() {
                 found.add(m.value to rr)
             }
         }
+        // nothing redrawn while the marks stand where they are (no flicker as the screen updates)
+        val sig = found.joinToString("|") { it.first + "@" + it.second.left.toInt() + "," + it.second.top.toInt() }
+        if (sig == markedSig && marks.size == found.size) return
+        clearMarks(); markedSig = sig
         for ((ref, r) in found) {
+            // a soft yellow band behind the number (owner, 2026-12-25: "best just to highlight in yellow")
             val v = object : View(this) {
-                val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE5392B.toInt(); strokeWidth = 2f * resources.displayMetrics.density; strokeCap = Paint.Cap.ROUND }
-                override fun onDraw(cv: Canvas) { val y = height - pen.strokeWidth; cv.drawLine(pen.strokeWidth, y, width - pen.strokeWidth, y, pen) }
+                val band = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66FFD84D }
+                override fun onDraw(cv: Canvas) { val r0 = 4f * resources.displayMetrics.density; cv.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), r0, r0, band) }
             }
             v.contentDescription = "Go to $ref"
             v.setOnClickListener { clearMarks(); goTo(ref) }
