@@ -1,0 +1,15 @@
+# Shutter: read this first
+
+Its own Android app, com.viepacity.shutter (Kotlin; an AccessibilityService with small overlay windows). Moved here from
+the RimNote repo's shutter/ folder on 2026-12-25, history kept. Free and open for anyone to use, however they wish.
+
+- `main` = release: a push publishes the test build. `next` = build check only. Build-check on `next` first.
+- End every build update with: https://github.com/ishii-gothi-lead/Shutter-/releases/download/shutter-build/Shutter-test.apk
+- Build numbers continue past the RimNote-repo builds: versionCode = run number + 100, so updates install over them.
+- Screenshots are its first job, not negotiable. Keep it deceptively simple. No emoji; plain, refined words.
+- Overlay windows are small and sit only where needed; never a screen-covering window that taps pass through.
+- Works with RimNote (com.viepacity.rimnote) and ViePacity (com.viepacity.app): broadcasts com.viepacity.CAPTURE,
+  com.viepacity.shutter.KEYBOARD / VOICE, replies com.viepacity.rimnote.KEYBOARD_SAID.
+- Waiting: the Dock (preview "RimNote · R379 Shutter on its Dock", round 3): mode dot in a top corner (orange = pictures
+  land in RimNote, blue = ViePacity), app names at the top of the Dock's settings, all settings on the Dock.
+- Decisions for the other apps live in the RimNote and ViePacity repos' CLAUDE.md files.

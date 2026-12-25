@@ -1,0 +1,46 @@
+name: Shutter test build
+
+on:
+  push:
+    branches: [main, next]   # main publishes Shutter's test build; next only checks that it builds
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shutter-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+      - name: Build Shutter
+        run: gradle :shutter:testDebugUnitTest :shutter:assembleDebug --no-daemon --stacktrace -PbuildNumber=$(( ${{ github.run_number }} + 100 ))   # past the builds made in RimNote's repo (up to 32), so updates install over them
+      - name: Name the file
+        run: cp shutter/build/outputs/apk/debug/shutter-debug.apk Shutter-test.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: shutter-apk, path: Shutter-test.apk }
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: shutter-apk }
+      - name: Publish to the "shutter-build" download page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete shutter-build --yes --cleanup-tag || true
+          gh release create shutter-build Shutter-test.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Shutter test build" \
+            --notes "Shutter test build 0.1.$(( ${{ github.run_number }} + 100 )). Download Shutter-test.apk on your tablet and open it to install."
