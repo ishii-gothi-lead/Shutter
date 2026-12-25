@@ -198,7 +198,7 @@ class ShutterService : AccessibilityService() {
         wire(v, l)
         runCatching { wm.addView(v, l) }.onSuccess { button = v; lp = l
             if (p.getBoolean("docked", false)) { quietDock = true; dock(v, l, p.getBoolean("dockRight", true)) }
-            placeModeDot() }
+            placeModeDot(); lookForMode(false) }
     }
 
     fun hide() { modeDot?.let { runCatching { wm.removeView(it) } }; modeDot = null; closePanel(); dockView?.let { runCatching { wm.removeView(it) } }; dockView = null; button?.let { runCatching { wm.removeView(it) } }; button = null }
@@ -228,6 +228,15 @@ class ShutterService : AccessibilityService() {
     private var lastCall = 0L
     private fun dropGhost() { ghostV?.let { if (it.parent != null) runCatching { wm.removeView(it) } }; ghostV = null; ghostLp = null }
     // the mode dot: as small as RimNote's page dots, in the top corner above everything; orange = RimNote, blue = ViePacity
+    /** Shutter's look follows the mode: ViePort's tile for ViePacity, cream with the orange ring for RimNote (a soft cross-fade) */
+    private fun lookForMode(fade: Boolean) {
+        val b = button as? ShutterButton ?: return
+        val vie = getSharedPreferences("shutter", Context.MODE_PRIVATE).getString("mode", "rimnote") == "viepacity"
+        if (b.vie == vie) return
+        if (!fade) { b.vie = vie; b.invalidate(); return }
+        val keep = b.alpha
+        b.animate().alpha(0f).setDuration(220).withEndAction { b.vie = vie; b.invalidate(); b.animate().alpha(keep).setDuration(320).start() }.start()
+    }
     private var modeDot: View? = null
     fun placeModeDot() {
         val prefs = getSharedPreferences("shutter", Context.MODE_PRIVATE)
@@ -272,11 +281,12 @@ class ShutterService : AccessibilityService() {
     }
     // the Dock's tone (owner's five, R431): plays as Shutter settles on its Dock; Off in the Dock's settings
     private var quietDock = false
-    private val TONES = listOf("d26" to "Air, rising", "d28" to "Air, open fifth", "d31" to "Pure, rising", "d36" to "Warm, rising", "d40" to "Warm, four-step")
-    private fun toneRes(id: String) = when (id) { "d26" -> R.raw.dock_d26; "d28" -> R.raw.dock_d28; "d31" -> R.raw.dock_d31; "d36" -> R.raw.dock_d36; else -> R.raw.dock_d40 }
+    // the owner's six (R458, ticks dockTones2): two calls of round 2 first, then four of round 1
+    private val TONES = listOf("c17" to "Pure, here here", "c16" to "Soft bell, beacon", "d31" to "Pure, rising", "d28" to "Air, open fifth", "d26" to "Air, rising", "d40" to "Warm, four-step")
+    private fun toneRes(id: String) = when (id) { "c17" -> R.raw.dock_c17; "c16" -> R.raw.dock_c16; "d26" -> R.raw.dock_d26; "d28" -> R.raw.dock_d28; "d31" -> R.raw.dock_d31; else -> R.raw.dock_d40 }
     private var player: android.media.MediaPlayer? = null
     private fun dockTone(id: String? = null) {
-        val t = id ?: getSharedPreferences("shutter", Context.MODE_PRIVATE).getString("dockTone", "d40") ?: "d40"
+        val t = id ?: getSharedPreferences("shutter", Context.MODE_PRIVATE).getString("dockTone", "c17") ?: "c17"
         if (t == "off") return
         runCatching { player?.release(); player = android.media.MediaPlayer.create(this, toneRes(t))?.apply {
             setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
@@ -320,7 +330,7 @@ class ShutterService : AccessibilityService() {
             val c = if (i == 0) 0xFFE8743B.toInt() else 0xFF3B7BE0.toInt()
             tv.setTextColor(if (on) 0xFF2B2622.toInt() else 0xFF8A8178.toInt())
             tv.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(12f).toFloat(); setColor(if (on) (if (i == 0) 0xFFFBE6D8.toInt() else 0xFFDCE8FA.toInt()) else 0xFFFFFFFF.toInt()); setStroke(dp(if (on) 2f else 1f), if (on) c else 0xFFE3DBD0.toInt()) } }
-        tiles.forEachIndexed { i, tv -> tv.setOnClickListener { prefs.edit().putString("mode", names[i].first).apply(); paintApps(); placeModeDot() }
+        tiles.forEachIndexed { i, tv -> tv.setOnClickListener { prefs.edit().putString("mode", names[i].first).apply(); paintApps(); placeModeDot(); lookForMode(true) }
             apps.addView(tv, android.widget.LinearLayout.LayoutParams(0, -2, 1f).apply { if (i == 0) marginEnd = dp(8f) }) }
         paintApps(); col.addView(apps)
         fun chips(label: String, items: List<Pair<String, () -> Boolean>>, pick: (Int) -> Unit) {
@@ -341,7 +351,7 @@ class ShutterService : AccessibilityService() {
             if (it < 2) prefs.edit().putString("keySide2", if (it == 0) "left" else "right").apply() else prefs.edit().putInt("keySize2", listOf(36, 40, 48)[it - 2]).apply(); refreshKeys() }
         chips("Place numbers you can tap", listOf("On" to { prefs.getBoolean("marks", true) }, "Off" to { !prefs.getBoolean("marks", true) })) { prefs.edit().putBoolean("marks", it == 0).apply(); if (it == 1) clearMarks() }
         chips("Remember pages", listOf("On" to { prefs.getBoolean("remember", true) }, "Off" to { !prefs.getBoolean("remember", true) })) { prefs.edit().putBoolean("remember", it == 0).apply(); if (it == 1) forgetPage() }
-        chips("Dock tone", TONES.map { (id, n) -> n to { (prefs.getString("dockTone", "d40") ?: "d40") == id } } + listOf("Off" to { prefs.getString("dockTone", "d40") == "off" })) { i ->
+        chips("Dock tone", TONES.map { (id, n) -> n to { (prefs.getString("dockTone", "c17") ?: "c17") == id } } + listOf("Off" to { prefs.getString("dockTone", "c17") == "off" })) { i ->
             val id = if (i < TONES.size) TONES[i].first else "off"; prefs.edit().putString("dockTone", id).apply(); if (id != "off") dockTone(id) }
         col.addView(android.widget.TextView(this).apply { text = "Tone volume"; textSize = 15f; setTextColor(0xFF5E5850.toInt()); setPadding(0, dp(10f), 0, dp(2f)) })
         col.addView(android.widget.SeekBar(this).apply { max = 100; progress = prefs.getInt("toneVol", 80)
@@ -763,6 +773,71 @@ class ShutterService : AccessibilityService() {
         }
     }
 
+    /* Gliding like an aircraft (owner, 2026-12-25: "it should be like an airplane flying, glides"): the page moves at
+       one steady speed the whole way. A virtual finger draws long, even strokes; each one lifts at that speed, and the
+       next lands already moving at the same speed, so the page never slows or catches between them. When the place
+       comes into view, a last stroke eases off step by step and holds still: the page lands on the place, a quarter of
+       the way down, without a jolt. */
+    private fun cruise(back: Boolean, found: () -> Boolean, done: (Boolean) -> Unit) {
+        val sc0 = scroller(rootInActiveWindow) ?: run { done(false); return }
+        val r = android.graphics.Rect(); sc0.getBoundsInScreen(r)
+        val x = laneX(r)
+        val dist = r.height() * 0.62f
+        val speed = 2.4f * resources.displayMetrics.density          // px per ms: about 2.4 dp a millisecond, steady
+        val ms = (dist / speed).toLong()
+        var landing = false; var ended = false; var still = 0; var last = ""; var strokes = 0
+        val y0 = if (back) r.top + r.height() * 0.19f else r.bottom - r.height() * 0.19f
+        val y1 = if (back) y0 + dist else y0 - dist
+        fun land() {
+            if (landing) return; landing = true
+            val n = placeIn(rootInActiveWindow, goRef); val b = android.graphics.Rect(); n?.getBoundsInScreen(b)
+            val want = r.top + r.height() * 0.25f
+            val need = if (n != null) (want - b.top) else 0f     // + moves the page down (towards earlier lines)
+            val go = need.coerceIn(-r.height() * 0.5f, r.height() * 0.5f)
+            if (kotlin.math.abs(go) < dp(8f)) { stopPage { done(true) }; return }
+            // four easing steps, each slower: three tenths, a quarter, a quarter, a fifth of the way
+            val parts = listOf(0.3f to 1f, 0.25f to 0.7f, 0.25f to 0.45f, 0.2f to 0.22f)
+            val sy = if (go > 0) r.top + r.height() * 0.3f else r.bottom - r.height() * 0.3f
+            var at = sy; var first: android.accessibilityservice.GestureDescription.StrokeDescription? = null; var prev: android.accessibilityservice.GestureDescription.StrokeDescription? = null
+            val seq = mutableListOf<android.accessibilityservice.GestureDescription.StrokeDescription>()
+            for ((f, v) in parts) { val dy = go * f; val p = android.graphics.Path().apply { moveTo(x, at); lineTo(x, at + dy) }
+                val t = (kotlin.math.abs(dy) / (speed * v)).toLong().coerceAtLeast(40)
+                val sd = if (prev == null) android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, t, true) else prev.continueStroke(p, 0, t, true)
+                seq.add(sd); prev = sd; at += dy }
+            val hold = android.graphics.Path().apply { moveTo(x, at); lineTo(x, at + 0.5f) }
+            seq.add(prev!!.continueStroke(hold, 0, 150, false))
+            fun next(i: Int) { if (i >= seq.size) { main.postDelayed({ rememberNow(); done(found()) }, 120); return }
+                dispatch(seq[i]) { ok -> if (ok) next(i + 1) else done(found()) } }
+            next(0)
+        }
+        fun stroke() {
+            if (goStop || landing || ended) return
+            strokes++
+            val p = android.graphics.Path().apply { moveTo(x, y0); lineTo(x, y1) }
+            dispatch(android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, ms, false)) { ok ->
+                if (!ok && !landing) { /* cancelled by the landing */ }
+                if (!landing && !goStop && !ended) main.postDelayed({ stroke() }, 8) }
+        }
+        fun watch() {
+            if (goStop || landing || ended) return
+            rememberNow()
+            if (found()) { land(); return }
+            if (remembered(goRef) != null) { landing = true; stopPage { settleOn { done(found()) } }; return }
+            val sig = screenSig(rootInActiveWindow)
+            still = if (sig == last) still + 1 else 0; last = sig
+            if (still >= 14 || strokes > 120) { ended = true; done(false); return }   // the page's end
+            main.postDelayed({ watch() }, 35)
+        }
+        stroke(); main.postDelayed({ watch() }, 60)
+    }
+
+    /** for the Find pill: lines Shutter has seen in the app in front that hold the words, in page order (up to six) */
+    fun peek(q: String): List<String> {
+        val t = refOf(q.trim())?.takeIf { Regex("^\\s*([A-Za-z]{1,3}|\u00a7)?\\s*\\d{1,5}\\s*$").matches(q) }?.let { refTarget(it) } ?: wordsTarget(q) ?: return emptyList()
+        return memLines.entries.filter { t.hit(it.key) }.sortedBy { it.value }.map { it.key }.distinct().takeLast(6)
+    }
+    fun goLine(line: String) { val key = line.take(60); goFind(Target(line.take(32) + if (line.length > 32) "\u2026" else "", { it.startsWith(key) || it.contains(key) }, { t -> words0(t) })) }
+    private fun words0(t: String) = Regex("[\\p{L}\\p{N}]+").find(t)?.range
     fun goTo(ref: String) = goFind(refTarget(ref))
     fun goWords(q: String): Boolean { val t = wordsTarget(q) ?: return false; goFind(t); return true }
     private fun goFind(t: Target) {
@@ -787,7 +862,7 @@ class ShutterService : AccessibilityService() {
             // a remembered place below the screen means the way is down; otherwise up
             val sr = android.graphics.Rect(); scroller(root)?.getBoundsInScreen(sr)
             val below = remembered(ref)?.let { it - pageOff > sr.bottom } ?: false
-            seek(!below, { placeIn(rootInActiveWindow, ref) != null }) { got -> if (got) arrive() else chip("$ref not found \u00b7 Back") { goBack() } }
+            cruise(!below, { placeIn(rootInActiveWindow, ref) != null }) { got -> if (got) arrive() else chip("$ref not found \u00b7 Back") { goBack() } }
         }
     }
     private var homeOff = 0f
@@ -938,7 +1013,15 @@ class ShutterButton(c: Context) : View(c) {
     init { setLayerType(LAYER_TYPE_SOFTWARE, null); contentDescription = "Take a screenshot" }
     var tucked = false
     var tabLeft = false
+    // ViePacity chosen on the Dock (owner, 2026-12-25): Shutter takes ViePort's look, the blue tile with its layers
+    var vie = false
+    private val viePort by lazy { context.getDrawable(R.drawable.vieport) }
+    private val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); setShadowLayer(4f * d, 0f, 1.5f * d, 0x40000000) }
     override fun onDraw(cv: Canvas) {
+        if (vie && !tucked) { val m = 5f * d; val rr = (width - 2 * m) * 0.23f
+            cv.drawRoundRect(m, m, width - m, height - m, rr, rr, shade)
+            viePort?.let { it.setBounds(m.toInt(), m.toInt(), (width - m).toInt(), (height - m).toInt()); it.alpha = if (isPressed) 210 else 255; it.draw(cv) }
+            return }
         if (tucked) { val tw = 20f * d; val r = if (tabLeft) android.graphics.RectF(2f * d, 8f * d, tw, height - 8f * d) else android.graphics.RectF(width - tw, 8f * d, width - 2f * d, height - 8f * d)
             cv.drawRoundRect(r, 7f * d, 7f * d, pad); cv.drawRoundRect(r, 7f * d, 7f * d, ring)
             cv.drawLine(r.centerX(), height * 0.35f, r.centerX(), height * 0.65f, ink); return }

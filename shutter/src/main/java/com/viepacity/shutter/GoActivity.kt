@@ -23,20 +23,42 @@ class GoActivity : Activity() {
         super.onCreate(b)
         val chosen = intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
         if (!chosen.isNullOrBlank()) { go(chosen); return }
+        // Find rises from the bottom edge and rides just above the keyboard (owner, 2026-12-25: "should never be under
+        // the fold"); what matches drops in above the box as each letter lands (R457, the search pill)
         val d = resources.displayMetrics.density
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            setPadding((24 * d).toInt(), (22 * d).toInt(), (24 * d).toInt(), (18 * d).toInt()); setBackgroundColor(0xFFFAF8F5.toInt())
-        }
-        col.addView(TextView(this).apply { text = "Go to"; textSize = 24f; setTextColor(0xFF2B2A28.toInt()); paint.isFakeBoldText = true })
-        col.addView(TextView(this).apply { text = "A place number, such as R278, or words to find, such as: dogs fighting, neighbor pays bill"; textSize = 17f; setTextColor(0xFF5E5850.toInt()); setPadding(0, (6 * d).toInt(), 0, (12 * d).toInt()) })
-        val field = EditText(this).apply { hint = "R278 or words"; textSize = 22f; inputType = InputType.TYPE_CLASS_TEXT; imeOptions = EditorInfo.IME_ACTION_GO; setSingleLine() }
-        col.addView(field)
-        val btn = Button(this).apply { text = "Go"; textSize = 18f; isAllCaps = false }
-        col.addView(btn)
+        fun px(v: Float) = (v * d).toInt()
+        window.setGravity(Gravity.BOTTOM)
+        window.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0x00000000))
+        window.setDimAmount(0.12f)
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(14f), px(8f), px(14f), px(10f)) }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(6f), px(6f), px(6f), px(6f))
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = 18 * d }; elevation = 6 * d; visibility = android.view.View.GONE }
+        col.addView(list, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8f) })
+        val pill = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(px(16f), px(4f), px(6f), px(4f))
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = 28 * d; setStroke(px(2f), 0xFFE8743B.toInt()) }; elevation = 8 * d }
+        val field = EditText(this).apply { hint = "Find: R278, or words such as dogs fighting"; textSize = 19f; background = null
+            inputType = InputType.TYPE_CLASS_TEXT; imeOptions = EditorInfo.IME_ACTION_GO; setSingleLine() }
+        pill.addView(field, LinearLayout.LayoutParams(0, -2, 1f))
+        val btn = TextView(this).apply { text = "Go"; textSize = 18f; setTextColor(0xFFFFFFFF.toInt()); paint.isFakeBoldText = true; setPadding(px(20f), px(10f), px(20f), px(10f))
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFE8743B.toInt()); cornerRadius = 22 * d } }
+        pill.addView(btn)
+        col.addView(pill, LinearLayout.LayoutParams(-1, -2))
         val run = { val t = field.text.toString(); if (t.isNotBlank()) go(t) }
         btn.setOnClickListener { run() }
         field.setOnEditorActionListener { _, a, e -> if (a == EditorInfo.IME_ACTION_GO || e?.keyCode == KeyEvent.KEYCODE_ENTER) { run(); true } else false }
+        field.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(a: CharSequence?, b0: Int, c: Int, e: Int) {}
+            override fun onTextChanged(a: CharSequence?, b0: Int, c: Int, e: Int) {}
+            override fun afterTextChanged(e: android.text.Editable?) {
+                val q = e?.toString().orEmpty(); list.removeAllViews()
+                val hits = if (q.trim().length >= 2) ShutterService.instance?.peek(q).orEmpty() else emptyList()
+                list.visibility = if (hits.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
+                for (h in hits) list.addView(TextView(this@GoActivity).apply { text = h.take(110); textSize = 16f; maxLines = 2; setTextColor(0xFF2B2622.toInt())
+                    setPadding(px(12f), px(9f), px(12f), px(9f)); setOnClickListener { ShutterService.instance?.goLine(h); finish() } })
+            }
+        })
         setContentView(col)
         field.requestFocus()
     }
