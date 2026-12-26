@@ -186,7 +186,7 @@ class ShutterService : AccessibilityService() {
     fun show() {
         if (button != null) return
         val p = getSharedPreferences("shutter", Context.MODE_PRIVATE)
-        val size = dp(60f)
+        val size = btnSize()
         val l = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -235,6 +235,23 @@ class ShutterService : AccessibilityService() {
             else p.edit().putInt("pairA", i.getIntExtra("a", 0xFFB5E3D8.toInt())).putInt("pairB", i.getIntExtra("b", 0xFF4A3327.toInt())).apply()
             (button as? ShutterButton)?.let { b -> b.pairA = p.getInt("pairA", 0xFFB5E3D8.toInt()); b.pairB = p.getInt("pairB", 0xFF4A3327.toInt()); b.invalidate() } } }
     private var lookListening = false
+    /* ViePacity's camera at ViePort's own size (owner, 2026-12-25: "can you make it original size?"): ViePort's tile is
+       56 on a phone and 76 on a tablet, its picture 8 inside that; Shutter's drawing sits 5 inside its window */
+    private fun vieMode() = getSharedPreferences("shutter", Context.MODE_PRIVATE).getString("mode", "rimnote") == "viepacity"
+    private fun btnSize(): Int = if (!vieMode()) dp(60f) else if (resources.configuration.smallestScreenWidthDp >= 600) dp(78f) else dp(58f)
+    private fun resizeButton() {
+        val v = button ?: return; val l = lp ?: return
+        if ((v as? ShutterButton)?.tucked == true) return
+        val n = btnSize(); if (l.width == n) return
+        val cx = l.x + l.width / 2; val cy = l.y + l.height / 2
+        l.width = n; l.height = n; l.x = cx - n / 2; l.y = cy - n / 2
+        if (docked) { val w = resources.displayMetrics.widthPixels; l.x = if (l.x + n / 2 > w / 2) w - n else 0 }
+        runCatching { wm.updateViewLayout(v, l) }
+    }
+    // ViePacity answers each capture it was asked for; without an answer, the picture is taken as an ordinary screenshot
+    private var heardAt = 0L
+    private val heard = object : android.content.BroadcastReceiver() { override fun onReceive(c: Context, i: android.content.Intent) { heardAt = System.currentTimeMillis() } }
+    private var heardListening = false
     /** Shutter's look follows the mode: ViePort's tile for ViePacity, cream with the orange ring for RimNote (a soft cross-fade) */
     private fun lookForMode(fade: Boolean) {
         val b = button as? ShutterButton ?: return
@@ -244,9 +261,9 @@ class ShutterService : AccessibilityService() {
         getSharedPreferences("shutter", Context.MODE_PRIVATE).let { b.pairA = it.getInt("pairA", 0xFFB5E3D8.toInt()); b.pairB = it.getInt("pairB", 0xFF4A3327.toInt()) }
         val vie = getSharedPreferences("shutter", Context.MODE_PRIVATE).getString("mode", "rimnote") == "viepacity"
         if (b.vie == vie) { b.invalidate(); return }
-        if (!fade) { b.vie = vie; b.invalidate(); return }
+        if (!fade) { b.vie = vie; resizeButton(); b.invalidate(); return }
         val keep = b.alpha
-        b.animate().alpha(0f).setDuration(220).withEndAction { b.vie = vie; b.invalidate(); b.animate().alpha(keep).setDuration(320).start() }.start()
+        b.animate().alpha(0f).setDuration(220).withEndAction { b.vie = vie; resizeButton(); b.invalidate(); b.animate().alpha(keep).setDuration(320).start() }.start()
     }
     private var modeDot: View? = null
     fun placeModeDot() {
@@ -445,8 +462,16 @@ class ShutterService : AccessibilityService() {
         // ViePacity chosen on the Dock (owner, 2026-12-25: "the whole purpose"): ViePacity's own capture runs, so the
         // picture and its details land on its board; Shutter steps out of the picture while it does
         if (getSharedPreferences("shutter", Context.MODE_PRIVATE).getString("mode", "rimnote") == "viepacity" && installed("com.viepacity.app")) {
+            if (!heardListening) { heardListening = true; runCatching {
+                if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(heard, android.content.IntentFilter("com.viepacity.shutter.HEARD"), Context.RECEIVER_EXPORTED)
+                else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(heard, android.content.IntentFilter("com.viepacity.shutter.HEARD")) } }
             v.alpha = 0f; modeDot?.alpha = 0f; clearMarks()
+            val asked = System.currentTimeMillis()
             main.postDelayed({ runCatching { sendBroadcast(android.content.Intent("com.viepacity.app.SHOOT").setPackage("com.viepacity.app")) } }, 120)
+            // no answer from ViePacity within a moment (an older ViePacity, or ViePacity not running): an ordinary
+            // screenshot instead, and a word saying why, so a tap never does nothing
+            main.postDelayed({ if (heardAt < asked) { performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+                main.postDelayed({ chip("ViePacity didn't answer, so this was saved as a screenshot. Open ViePacity once, or update it \u00b7 tap to close") { dropChip() } }, 900) } }, 1300)
             main.postDelayed({ v.animate().alpha(1f).setDuration(300).start(); modeDot?.alpha = 1f; markSoon(300) }, 2600)
             return
         }
@@ -474,7 +499,7 @@ class ShutterService : AccessibilityService() {
     private fun untuck(v: View, l: WindowManager.LayoutParams) {
         tucked = false; (v as? ShutterButton)?.tucked = false
         val w = resources.displayMetrics.widthPixels
-        l.width = dp(60f); l.height = dp(60f); l.x = keptX.coerceIn(dp(8f), w - dp(68f))
+        l.width = btnSize(); l.height = btnSize(); l.x = keptX.coerceIn(dp(8f), w - btnSize() - dp(8f))
         runCatching { wm.updateViewLayout(v, l) }; v.invalidate()
     }
     private fun tuckAway() {
