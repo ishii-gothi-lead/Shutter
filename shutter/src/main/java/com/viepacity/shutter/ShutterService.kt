@@ -213,10 +213,10 @@ class ShutterService : AccessibilityService() {
     private fun ghost(l: WindowManager.LayoutParams) {
         if (docked || !nearEdge(l)) { dropGhost(); return }
         val w = resources.displayMetrics.widthPixels; val right = l.x + l.width / 2 > w / 2
-        val gl = ghostLp ?: WindowManager.LayoutParams(dp(72f), dp(118f), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        val gl = ghostLp ?: WindowManager.LayoutParams(dockW(), dockH(), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; title = "Shutter Dock, near" }
-        gl.x = if (right) w - dp(72f) else 0; gl.y = l.y + l.height / 2 - dp(59f)
+        gl.x = if (right) w - dockW() else 0; gl.y = l.y + l.height / 2 - dockH() / 2
         val g = ghostV ?: View(this).also { ghostV = it; it.alpha = 0f }
         g.background = android.graphics.drawable.GradientDrawable().apply { setColor(0x24E8743B); setStroke(dp(2f), 0xCCFFFFFF.toInt())
             val c = dp(26f).toFloat(); cornerRadii = if (right) floatArrayOf(c, c, 0f, 0f, 0f, 0f, c, c) else floatArrayOf(0f, 0f, c, c, c, c, 0f, 0f) }
@@ -238,7 +238,11 @@ class ShutterService : AccessibilityService() {
     /* ViePacity's camera at ViePort's own size (owner, 2026-12-25: "can you make it original size?"): ViePort's tile is
        56 on a phone and 76 on a tablet, its picture 8 inside that; Shutter's drawing sits 5 inside its window */
     private fun vieMode() = getSharedPreferences("shutter", Context.MODE_PRIVATE).getString("mode", "rimnote") == "viepacity"
-    private fun btnSize(): Int = if (!vieMode()) dp(60f) else if (resources.configuration.smallestScreenWidthDp >= 600) dp(78f) else dp(58f)
+    // a phone's own sizes (owner, 2026-12-25, R491): Shutter 46, its Dock 54 by 88; the tablet keeps 60 and 72 by 118
+    private fun phone() = resources.configuration.smallestScreenWidthDp < 600
+    private fun btnSize(): Int = if (!vieMode()) (if (phone()) dp(46f) else dp(60f)) else if (!phone()) dp(78f) else dp(58f)
+    private fun dockW() = if (phone()) dp(54f) else dp(72f)
+    private fun dockH() = if (phone()) dp(88f) else dp(118f)
     private fun resizeButton() {
         val v = button ?: return; val l = lp ?: return
         if ((v as? ShutterButton)?.tucked == true) return
@@ -297,9 +301,9 @@ class ShutterService : AccessibilityService() {
                 val c = dp(26f).toFloat()
                 cornerRadii = if (right) floatArrayOf(c, c, 0f, 0f, 0f, 0f, c, c) else floatArrayOf(0f, 0f, c, c, c, c, 0f, 0f) }
             elevation = dp(4f).toFloat(); alpha = 0f }
-        val dl = WindowManager.LayoutParams(dp(72f), dp(118f), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        val dl = WindowManager.LayoutParams(dockW(), dockH(), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = if (right) w - dp(72f) else 0; y = l.y + l.height / 2 - dp(59f); title = "Shutter Dock" }
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = if (right) w - dockW() else 0; y = l.y + l.height / 2 - dockH() / 2; title = "Shutter Dock" }
         // the Dock under the button: lay the Dock first, then the button again on top
         runCatching { wm.removeView(v) }
         if (runCatching { wm.addView(d, dl) }.isSuccess) { dockView = d; d.animate().alpha(1f).setDuration(420).start() }
